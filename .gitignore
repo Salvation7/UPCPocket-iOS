@@ -1,0 +1,10 @@
+.DS_Store
+Thumbs.db
+xcuserdata/
+*.xcuserstate
+.build/
+build/
+DerivedData/
+dist/
+*.ipa
+*.xcresult

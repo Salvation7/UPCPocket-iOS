@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# Run on macOS with full Xcode installed. No Apple account or signing secret is used.
+# Usage: bash scripts/build-ios.sh [all|test|package]
+set -euo pipefail
+
+MODE="${1:-all}"
+case "$MODE" in
+  all|test|package) ;;
+  *) printf 'Usage: %s [all|test|package]\n' "$0" >&2; exit 2 ;;
+esac
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PROJECT="$ROOT_DIR/UPCPocket.xcodeproj"
+SCHEME="UPCPocket"
+BUNDLE_IDENTIFIER="org.upcpocket.ios"
+OUTPUT_DIR="$ROOT_DIR/build/ios"
+DIAGNOSTICS_DIR="$OUTPUT_DIR/diagnostics"
+IPA_DIR="$OUTPUT_DIR/ipa"
+FIRST_BUILD_NUMBER="${FIRST_BUILD_NUMBER:-1}"
+SECOND_BUILD_NUMBER="${SECOND_BUILD_NUMBER:-}"
+SIMULATOR_DESTINATION="${SIMULATOR_DESTINATION:-platform=iOS Simulator,name=iPhone 16,OS=26.2}"
+
+fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
+
+# Keep dispatch input out of shell commands, and use a CFBundleVersion-compatible range.
+[[ "$FIRST_BUILD_NUMBER" =~ ^[1-9][0-9]{0,3}$ ]] || fail 'First build number must be an integer from 1 to 9999.'
+SECOND_BUILD_NUMBER="${SECOND_BUILD_NUMBER:-$((FIRST_BUILD_NUMBER + 1))}"
+[[ "$SECOND_BUILD_NUMBER" =~ ^[1-9][0-9]{0,3}$ ]] || fail 'Second build number must be an integer from 1 to 9999.'
+(( SECOND_BUILD_NUMBER > FIRST_BUILD_NUMBER )) || fail 'The second build number must be greater than the first.'
+[[ "$(uname -s)" == Darwin ]] || fail 'This script needs macOS and full Xcode; use the iOS GitHub Actions workflow from Windows.'
+[[ -f "$PROJECT/project.pbxproj" ]] || fail "Xcode project is missing: $PROJECT"
+
+mkdir -p "$DIAGNOSTICS_DIR" "$IPA_DIR"
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/upcpocket-ios.XXXXXX")"
+trap 'rm -rf -- "$WORK_DIR"' EXIT
+SIGNING_SETTINGS=(CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM=)
+
+{
+  sw_vers
+  xcodebuild -version
+  printf 'Device SDK: '
+  xcrun --sdk iphoneos --show-sdk-version
+  printf 'Simulator destination: %s\n' "$SIMULATOR_DESTINATION"
+  printf 'Source revision: %s\n' "${GITHUB_SHA:-$(git -C "$ROOT_DIR" rev-parse HEAD 2>/dev/null || printf unknown)}"
+} | tee "$DIAGNOSTICS_DIR/toolchain.txt"
+
+if [[ "$MODE" == all || "$MODE" == test ]]; then
+  # Xcode validates this exact device/runtime rather than silently picking another OS.
+  xcodebuild -project "$PROJECT" -scheme "$SCHEME" -showdestinations 2>&1 \
+    | tee "$DIAGNOSTICS_DIR/simulator-destinations.txt"
+  xcodebuild test \
+    -project "$PROJECT" -scheme "$SCHEME" -configuration Debug \
+    -destination "$SIMULATOR_DESTINATION" -destination-timeout 120 \
+    -derivedDataPath "$WORK_DIR/simulator" \
+    -resultBundlePath "$DIAGNOSTICS_DIR/SimulatorTests-$(date -u +%Y%m%dT%H%M%SZ)-$$.xcresult" \
+    -parallel-testing-enabled NO \
+    CURRENT_PROJECT_VERSION="$FIRST_BUILD_NUMBER" \
+    "${SIGNING_SETTINGS[@]}" 2>&1 \
+    | tee "$DIAGNOSTICS_DIR/simulator-test.log"
+fi
+
+if [[ "$MODE" == all || "$MODE" == package ]]; then
+  for BUILD_NUMBER in "$FIRST_BUILD_NUMBER" "$SECOND_BUILD_NUMBER"; do
+    DERIVED_DATA="$WORK_DIR/device-$BUILD_NUMBER"
+    xcodebuild build \
+      -project "$PROJECT" -scheme "$SCHEME" -configuration Release \
+      -sdk iphoneos -destination 'generic/platform=iOS' \
+      -derivedDataPath "$DERIVED_DATA" \
+      ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+      "${SIGNING_SETTINGS[@]}" 2>&1 \
+      | tee "$DIAGNOSTICS_DIR/device-build-$BUILD_NUMBER.log"
+
+    APP_PATH="$DERIVED_DATA/Build/Products/Release-iphoneos/UPCPocket.app"
+    [[ -d "$APP_PATH" ]] || fail "Device app was not produced: $APP_PATH"
+    [[ ! -e "$APP_PATH/embedded.mobileprovision" && ! -e "$APP_PATH/_CodeSignature" ]] \
+      || fail 'Expected an unsigned app without a provisioning profile.'
+    EXECUTABLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP_PATH/Info.plist")"
+    [[ "$(xcrun lipo -archs "$APP_PATH/$EXECUTABLE")" == arm64 ]] \
+      || fail 'Device executable must contain only arm64.'
+    xcrun vtool -show-build "$APP_PATH/$EXECUTABLE" \
+      | tee "$DIAGNOSTICS_DIR/device-platform-$BUILD_NUMBER.txt"
+    awk '$1 == "platform" && $2 == "IOS" { found = 1 } END { exit !found }' \
+      "$DIAGNOSTICS_DIR/device-platform-$BUILD_NUMBER.txt" \
+      || fail 'Executable is not built for iOS devices.'
+
+    # Fail if the project stops using CURRENT_PROJECT_VERSION in its Info.plist.
+    python3 - "$APP_PATH/Info.plist" "$BUILD_NUMBER" "$BUNDLE_IDENTIFIER" <<'PY'
+import plistlib
+import sys
+
+with open(sys.argv[1], "rb") as source:
+    info = plistlib.load(source)
+expected = {
+    "CFBundleVersion": sys.argv[2],
+    "CFBundleIdentifier": sys.argv[3],
+    "CFBundleSupportedPlatforms": ["iPhoneOS"],
+}
+for key, value in expected.items():
+    if info.get(key) != value:
+        raise SystemExit(f"Unexpected {key}: {info.get(key)!r}; expected {value!r}")
+PY
+
+    STAGE_DIR="$WORK_DIR/package-$BUILD_NUMBER"
+    mkdir -p "$STAGE_DIR/Payload"
+    ditto "$APP_PATH" "$STAGE_DIR/Payload/UPCPocket.app"
+    IPA_NAME="UPCPocket-build-$BUILD_NUMBER-unsigned-arm64.ipa"
+    ditto -c -k --norsrc --keepParent "$STAGE_DIR/Payload" "$IPA_DIR/$IPA_NAME"
+  done
+
+  python3 - "$IPA_DIR" "$FIRST_BUILD_NUMBER" "$SECOND_BUILD_NUMBER" "$DIAGNOSTICS_DIR/toolchain.txt" <<'PY'
+import hashlib
+import json
+import os
+from pathlib import Path
+import plistlib
+import sys
+import zipfile
+
+output = Path(sys.argv[1])
+builds = []
+checksums = []
+for number in sys.argv[2:4]:
+    filename = f"UPCPocket-build-{number}-unsigned-arm64.ipa"
+    path = output / filename
+    with zipfile.ZipFile(path) as archive:
+        if any(not name.startswith("Payload/") for name in archive.namelist()):
+            raise SystemExit(f"Unexpected IPA layout: {filename}")
+        info = plistlib.loads(archive.read("Payload/UPCPocket.app/Info.plist"))
+        if info["CFBundleVersion"] != number or info["CFBundleIdentifier"] != "org.upcpocket.ios":
+            raise SystemExit(f"Incorrect version or identifier inside {filename}")
+    checksum = hashlib.sha256(path.read_bytes()).hexdigest()
+    checksums.append(f"{checksum}  {filename}\n")
+    builds.append({
+        "file": filename,
+        "bundle_identifier": info["CFBundleIdentifier"],
+        "version": info["CFBundleShortVersionString"],
+        "build_number": number,
+        "minimum_ios": info["MinimumOSVersion"],
+        "architecture": "arm64",
+        "platform": "iPhoneOS",
+        "signing": "unsigned; requires local re-signing before installation",
+        "sha256": checksum,
+    })
+manifest = {
+    "source_revision": os.environ.get("GITHUB_SHA", "see diagnostics/toolchain.txt"),
+    "toolchain": Path(sys.argv[4]).read_text(),
+    "builds": builds,
+}
+(output / "build-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+(output / "SHA256SUMS").write_text("".join(checksums))
+print(json.dumps(builds, indent=2))
+summary = os.environ.get("GITHUB_STEP_SUMMARY")
+if summary:
+    with open(summary, "a") as report:
+        report.write("### Two unsigned device builds\n\n")
+        report.write("Install build A first, change the saved setting, then re-sign and install build B with the same Apple account.\n\n")
+        for label, build in zip(("A", "B"), builds):
+            report.write(f"- {label}: `{build['file']}`; bundle `{build['bundle_identifier']}`; SHA-256 `{build['sha256']}`\n")
+        report.write("\nSimulator results and packaging checks do not confirm installation or data retention on a real device.\n")
+PY
+fi
