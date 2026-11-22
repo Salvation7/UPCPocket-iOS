@@ -68,6 +68,6 @@
 ## 第 1 步实施记录
 
 - **已完成**。建立 SwiftUI 工程、共享 scheme 和启动测试。主 App 标识为 `org.upcpocket.ios`，最低支持 iOS 17，首台验收设备为 iOS 26。构建流程默认生成构建号 1 和 2，验证设备平台和包信息并生成校验和。
-- **已验证**。Windows 上检查了工程和 scheme 引用、工作流 YAML、打包脚本语法及用合成 IPA 生成清单的逻辑。Xcode 模拟器执行和真机编译待运行。
-- **构建状态**。已创建用户授权的 GitHub 私有仓库。首次推送需要为 GitHub CLI 补授 `workflow` 权限，运行前确认标准 Actions 的可用额度或超额停用设置。构建 1 和 2 的 IPA 均待生成。[GitHub 私有仓库](https://github.com/Salvation7/UPCPocket-iOS)
-- **真机验收**。按 `README.md` 安装构建 1，打开测试开关，再覆盖安装构建 2。记录能否启动、构建号是否变成 2、开关是否保留及续签结果。
+- **已验证**。GitHub Actions 使用 Xcode 26.2 和 iPhone 16 的 iOS 26.2 模拟器。启动、构建号、修改开关、结束 App 后重新打开并读取开关的测试通过，1 项测试、0 失败。[构建与测试记录](https://github.com/Salvation7/UPCPocket-iOS/actions/runs/45036477789)
+- **构建状态**。构建 1、2 的待重签 IPA 已下载到本机 `build/ios/iphone-first-test/UPCPocket-unsigned-device-1-1/`。两个包的 SHA-256、arm64 Mach-O 设备平台、`org.upcpocket.ios` 标识和构建号均已重新校验。[GitHub 构建产物](https://github.com/Salvation7/UPCPocket-iOS/actions/runs/45036477789/artifacts/14760725016)
+- **真机验收待做**。按 `README.md` 用同一 Apple 账号和 AltServer 签名安装构建 1，打开测试开关，保留原 App 并覆盖安装构建 2。记录能否启动、构建号是否变成 2、开关是否保留及续签结果。收到真机验收结果后再开始第 2 步。
