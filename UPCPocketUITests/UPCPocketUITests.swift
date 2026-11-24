@@ -6,7 +6,17 @@ final class UPCPocketUITests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
 
-        XCTAssertTrue(app.navigationBars["UPC Pocket"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["home-brand"].waitForExistence(timeout: 10))
+        for identifier in ["home-tab", "timetable-tab", "campus-services", "focus-tab"] {
+            XCTAssertTrue(app.buttons[identifier].firstMatch.exists, "Missing tab: \(identifier)")
+        }
+
+        let homeScreenshot = XCTAttachment(screenshot: app.screenshot())
+        homeScreenshot.name = "upc-pocket-home"
+        homeScreenshot.lifetime = .keepAlways
+        add(homeScreenshot)
+
+        guard openSelfTest(in: app) else { return }
 
         let build = app.staticTexts["build-number"]
         XCTAssertTrue(build.exists)
@@ -26,6 +36,7 @@ final class UPCPocketUITests: XCTestCase {
         app.terminate()
         app.launch()
 
+        guard openSelfTest(in: app) else { return }
         let restoredToggle = app.switches["update-check-toggle"].firstMatch
         XCTAssertTrue(restoredToggle.waitForExistence(timeout: 10))
         waitForSwitch(restoredToggle, toShow: changedValue)
@@ -89,7 +100,7 @@ final class UPCPocketUITests: XCTestCase {
         app.launch()
 
         let homeShortcut = app.buttons["pinned-learning-platforms"].firstMatch
-        guard homeShortcut.waitForExistence(timeout: 10) else {
+        guard reveal(homeShortcut, in: app) else {
             XCTFail("The saved learning-platform shortcut did not return after cold start")
             return
         }
@@ -105,8 +116,8 @@ final class UPCPocketUITests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
 
-        guard tapNavigation(app.buttons["campus-services"].firstMatch),
-              tapNavigation(app.buttons["campus-directory"].firstMatch) else { return }
+        guard openServices(in: app),
+              tapService("campus-directory", in: app) else { return }
 
         let search = app.textFields["campus-directory-search"].firstMatch
         guard search.waitForExistence(timeout: 5) else {
@@ -127,9 +138,36 @@ final class UPCPocketUITests: XCTestCase {
     }
 
     @MainActor
-    private func openLearningPlatforms(in app: XCUIApplication) -> Bool {
+    private func openSelfTest(in app: XCUIApplication) -> Bool {
+        tapNavigation(app.buttons["home-settings"].firstMatch)
+    }
+
+    @MainActor
+    private func openServices(in app: XCUIApplication) -> Bool {
         guard tapNavigation(app.buttons["campus-services"].firstMatch) else { return false }
-        return tapNavigation(app.buttons["learning-platforms"].firstMatch)
+        let search = app.descendants(matching: .any)
+            .matching(identifier: "campus-services-search").firstMatch
+        guard search.waitForExistence(timeout: 5) else {
+            XCTFail("The campus services search field is missing")
+            return false
+        }
+        return true
+    }
+
+    @MainActor
+    private func tapService(_ identifier: String, in app: XCUIApplication) -> Bool {
+        let service = app.buttons[identifier].firstMatch
+        guard reveal(service, in: app) else {
+            XCTFail("The service is missing: \(identifier)")
+            return false
+        }
+        service.tap()
+        return true
+    }
+
+    @MainActor
+    private func openLearningPlatforms(in app: XCUIApplication) -> Bool {
+        openServices(in: app) && tapService("learning-platforms", in: app)
     }
 
     @MainActor
