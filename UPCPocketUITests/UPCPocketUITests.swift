@@ -138,6 +138,51 @@ final class UPCPocketUITests: XCTestCase {
     }
 
     @MainActor
+    func testSchoolServiceEntryPoints() {
+        let app = XCUIApplication()
+        app.launch()
+        guard tapNavigation(app.buttons["timetable-tab"].firstMatch) else { return }
+        XCTAssertTrue(app.buttons["timetable.connect"].firstMatch.waitForExistence(timeout: 5))
+        guard tapNavigation(app.buttons["home-tab"].firstMatch) else { return }
+        let card = app.buttons["home-card-balance"].firstMatch
+        XCTAssertTrue(reveal(card, in: app))
+        guard tapNavigation(card) else { return }
+        let entry = app.descendants(matching: .any).matching(identifier: "school-card.open").firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testTasksAndFocusSurviveColdStart() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let title = "Study " + String(UUID().uuidString.prefix(6))
+        guard tapNavigation(app.buttons["task.open"].firstMatch),
+              tapNavigation(app.buttons["task.add"].firstMatch) else { return }
+        let field = app.textFields["task.title"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText(title)
+        guard tapNavigation(app.buttons["task.save"].firstMatch) else { return }
+        let toggle = app.buttons["task.toggle." + title].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+
+        app.terminate()
+        app.launch()
+        guard tapNavigation(app.buttons["task.open"].firstMatch),
+              tapNavigation(toggle) else { return }
+
+        app.terminate()
+        app.launch()
+        guard tapNavigation(app.buttons["focus-tab"].firstMatch),
+              tapNavigation(app.buttons["focus.start"].firstMatch) else { return }
+        app.terminate()
+        app.launch()
+        guard tapNavigation(app.buttons["focus-tab"].firstMatch),
+              tapNavigation(app.buttons["focus.pause"].firstMatch) else { return }
+        XCTAssertTrue(app.buttons["focus.start"].firstMatch.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
     private func openSelfTest(in app: XCUIApplication) -> Bool {
         tapNavigation(app.buttons["home-settings"].firstMatch)
     }

@@ -45,6 +45,12 @@ SIGNING_SETTINGS=(CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDE
 } | tee "$DIAGNOSTICS_DIR/toolchain.txt"
 
 if [[ "$MODE" == all || "$MODE" == test ]]; then
+  xcrun swiftc "$ROOT_DIR/UPCPocket/SchoolTimetableProtocol.swift" \
+    "$ROOT_DIR/scripts/check_timetable.swift" -o "$WORK_DIR/check-timetable"
+  "$WORK_DIR/check-timetable" | tee "$DIAGNOSTICS_DIR/timetable-check.log"
+  xcrun swiftc "$ROOT_DIR/UPCPocket/PocketFocusState.swift" \
+    "$ROOT_DIR/scripts/check_focus.swift" -o "$WORK_DIR/check-focus"
+  "$WORK_DIR/check-focus" | tee "$DIAGNOSTICS_DIR/focus-check.log"
   # Xcode validates this exact device/runtime rather than silently picking another OS.
   RESULT_BUNDLE="$DIAGNOSTICS_DIR/SimulatorTests-$(date -u +%Y%m%dT%H%M%SZ)-$$.xcresult"
   xcodebuild -project "$PROJECT" -scheme "$SCHEME" -showdestinations 2>&1 \

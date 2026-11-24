@@ -225,7 +225,7 @@ fileprivate enum CampusServiceCategory: String, CaseIterable, Identifiable {
 
 enum CampusService: String, CaseIterable, Identifiable {
     case learning, classrooms, library
-    case electricity, campusCardTopUp, campusCardTransactions
+    case electricity, campusCardBalance, campusCardTopUp, campusCardTransactions
     case campusMap, directory, secondClassroom, servicePortal
     case campusWeb
 
@@ -237,6 +237,7 @@ enum CampusService: String, CaseIterable, Identifiable {
         case .classrooms: "空闲教室"
         case .library: "图书馆"
         case .electricity: "电费"
+        case .campusCardBalance: "校园卡余额"
         case .campusCardTopUp: "校园卡充值"
         case .campusCardTransactions: "校园卡流水"
         case .campusMap: "校园地图"
@@ -253,6 +254,7 @@ enum CampusService: String, CaseIterable, Identifiable {
         case .classrooms: "两校区 · 官方查询页"
         case .library: "座位预约与图书馆官网"
         case .electricity: "唐岛湾 / 古镇口"
+        case .campusCardBalance: "学校校园卡服务"
         case .campusCardTopUp: "充值入口说明"
         case .campusCardTransactions: "收支与账单"
         case .campusMap: "学校官网地图入口"
@@ -269,6 +271,7 @@ enum CampusService: String, CaseIterable, Identifiable {
         case .classrooms: "door.left.hand.open"
         case .library: "book.fill"
         case .electricity: "bolt.fill"
+        case .campusCardBalance: "wallet.bifold"
         case .campusCardTopUp: "creditcard.fill"
         case .campusCardTransactions: "list.bullet.rectangle.portrait"
         case .campusMap: "map.fill"
@@ -282,7 +285,7 @@ enum CampusService: String, CaseIterable, Identifiable {
     fileprivate var category: CampusServiceCategory {
         switch self {
         case .learning, .classrooms, .library: .study
-        case .electricity, .campusCardTopUp, .campusCardTransactions: .life
+        case .electricity, .campusCardBalance, .campusCardTopUp, .campusCardTransactions: .life
         case .campusMap, .directory, .secondClassroom, .servicePortal: .growth
         case .campusWeb: .official
         }
@@ -303,6 +306,8 @@ enum CampusService: String, CaseIterable, Identifiable {
             LearningPlatformsView(isPinned: learningPlatformsPinned)
         case .directory:
             CampusDirectoryView()
+        case .campusCardBalance:
+            SchoolCardView()
         case .campusWeb:
             CampusWebPagesView(title: title, description: nil, pages: CampusWebPage.catalog)
         default:
@@ -329,7 +334,7 @@ enum CampusService: String, CaseIterable, Identifiable {
         case .servicePortal: [.servicePortal]
         case .campusCardTopUp, .campusCardTransactions: [.digitalCampus]
         case .campusMap: [.universityHome]
-        case .learning, .directory, .campusWeb: []
+        case .learning, .directory, .campusWeb, .campusCardBalance: []
         }
     }
 }

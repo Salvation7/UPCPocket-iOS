@@ -5,6 +5,9 @@ struct ContentView: View {
     @AppStorage("services.learning-platforms.pinned") private var learningPlatformsPinned = false
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var tab: PocketTab = .home
+    @StateObject private var timetable = SchoolTimetableStore()
+    @StateObject private var tasks = PocketTaskStore()
+    @StateObject private var focus = PocketFocusStore()
 
     var body: some View {
         NavigationStack {
@@ -20,13 +23,13 @@ struct ContentView: View {
     @ViewBuilder private var page: some View {
         switch tab {
         case .home:
-            CampusDashboard(learningPlatformsPinned: $learningPlatformsPinned) { tab = $0 }
+            CampusDashboard(learningPlatformsPinned: $learningPlatformsPinned, timetable: timetable, tasks: tasks) { tab = $0 }
         case .timetable:
-            TimetableLandingPage(learningPlatformsPinned: $learningPlatformsPinned)
+            SchoolTimetableView(store: timetable)
         case .services:
             CampusServicesView(learningPlatformsPinned: $learningPlatformsPinned)
         case .focus:
-            FocusLandingPage()
+            PocketFocusView(store: focus)
         }
     }
 
@@ -109,6 +112,8 @@ private enum PocketTab: String, CaseIterable, Identifiable {
 
 private struct CampusDashboard: View {
     @Binding var learningPlatformsPinned: Bool
+    @ObservedObject var timetable: SchoolTimetableStore
+    @ObservedObject var tasks: PocketTaskStore
     @Environment(\.dynamicTypeSize) private var typeSize
     let selectTab: (PocketTab) -> Void
 
@@ -121,9 +126,7 @@ private struct CampusDashboard: View {
                     .font(.headline)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("today-courses")
-                Text("课表同步待接入。")
-                    .font(.subheadline)
-                    .foregroundStyle(CampusColors.muted)
+                TimetableTodaySummary(store: timetable)
                 Button("查看课表") { selectTab(.timetable) }
                     .buttonStyle(.plain)
                     .font(.subheadline.weight(.semibold))
@@ -135,7 +138,7 @@ private struct CampusDashboard: View {
             .padding(14)
             .campusCard()
 
-            CampusStatusCard(title: "待办", message: "待办功能尚未接入。")
+            PocketTaskSummary(store: tasks)
             shortcuts
             campusCard
         }
@@ -226,16 +229,25 @@ private struct CampusDashboard: View {
                 .accessibilityAddTraits(.isHeader)
 
             VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("总余额").font(.headline)
-                        Text("校园卡余额待接入。")
-                            .font(.subheadline)
-                            .foregroundStyle(CampusColors.muted)
+                NavigationLink {
+                    SchoolCardView()
+                        .toolbar(.visible, for: .navigationBar)
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("查看本人余额").font(.headline)
+                            Text("学校校园卡服务")
+                                .font(.subheadline)
+                                .foregroundStyle(CampusColors.muted)
+                        }
+                        Spacer(minLength: 8)
+                        CampusIconBadge(systemImage: "wallet.bifold", diameter: 40)
                     }
-                    Spacer(minLength: 8)
-                    CampusIconBadge(systemImage: "wallet.bifold", diameter: 40)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("home-card-balance")
 
                 let layout = typeSize.isAccessibilitySize
                     ? AnyLayout(VStackLayout(spacing: 8))
@@ -275,61 +287,6 @@ private struct CampusDashboard: View {
     }()
 }
 
-private struct TimetableLandingPage: View {
-    @Binding var learningPlatformsPinned: Bool
-
-    var body: some View {
-        CampusPage {
-            Text("课表").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-            VStack(alignment: .leading, spacing: 14) {
-                CampusIconBadge(systemImage: "calendar", diameter: 46)
-                Text("连接课表").font(.title3.bold())
-                Text("课表同步尚未接入，可以从校园网页查看学校课表。")
-                    .font(.subheadline)
-                    .foregroundStyle(CampusColors.muted)
-
-                NavigationLink {
-                    CampusService.campusWeb.destination(learningPlatformsPinned: $learningPlatformsPinned)
-                        .toolbar(.visible, for: .navigationBar)
-                } label: {
-                    Label("校园网页", systemImage: "globe")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(CampusColors.badge, in: Capsule())
-                }
-                .buttonStyle(.plain)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(20)
-            .campusCard()
-        }
-    }
-}
-
-private struct FocusLandingPage: View {
-    var body: some View {
-        CampusPage {
-            Text("专注").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-            ZStack {
-                Circle().strokeBorder(CampusColors.border, lineWidth: 12)
-                Image(systemName: "timer")
-                    .font(.system(size: 44, weight: .medium))
-                    .foregroundStyle(CampusColors.accent)
-            }
-            .frame(width: 190, height: 190)
-            .frame(maxWidth: .infinity)
-            .accessibilityHidden(true)
-
-            Text("专注计时尚未接入。")
-                .font(.subheadline)
-                .foregroundStyle(CampusColors.muted)
-                .frame(maxWidth: .infinity)
-
-            CampusStatusCard(title: "日程待办", message: "日程待办尚未接入。")
-        }
-    }
-}
-
 private struct CampusPage<Content: View>: View {
     let content: Content
 
@@ -348,21 +305,6 @@ private struct CampusPage<Content: View>: View {
                 .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.hidden)
-    }
-}
-
-private struct CampusStatusCard: View {
-    let title: LocalizedStringKey
-    let message: LocalizedStringKey
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
-            Text(message).font(.subheadline).foregroundStyle(CampusColors.muted)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .campusCard()
     }
 }
 

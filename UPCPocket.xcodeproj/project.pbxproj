@@ -13,6 +13,13 @@
 		A10000000000000000000005 /* CampusDirectoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000007 /* CampusDirectoryView.swift */; };
 		A10000000000000000000006 /* campus_directory.json in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000008 /* campus_directory.json */; };
 		A10000000000000000000007 /* UPCPocket-Android-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000009 /* UPCPocket-Android-LICENSE.txt */; };
+		A10000000000000000000010 /* SchoolTimetableView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000010 /* SchoolTimetableView.swift */; };
+		A10000000000000000000015 /* SchoolTimetableStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000015 /* SchoolTimetableStore.swift */; };
+		A10000000000000000000016 /* PocketFocusState.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000016 /* PocketFocusState.swift */; };
+		A10000000000000000000011 /* SchoolTimetableProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000011 /* SchoolTimetableProtocol.swift */; };
+		A10000000000000000000012 /* SchoolCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000012 /* SchoolCardView.swift */; };
+		A10000000000000000000013 /* PocketTasks.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000013 /* PocketTasks.swift */; };
+		A10000000000000000000014 /* PocketFocus.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000014 /* PocketFocus.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -35,6 +42,13 @@
 		A20000000000000000000007 /* CampusDirectoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CampusDirectoryView.swift; sourceTree = "<group>"; };
 		A20000000000000000000008 /* campus_directory.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = campus_directory.json; sourceTree = "<group>"; };
 		A20000000000000000000009 /* UPCPocket-Android-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "UPCPocket-Android-LICENSE.txt"; sourceTree = "<group>"; };
+		A20000000000000000000010 /* SchoolTimetableView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SchoolTimetableView.swift; sourceTree = "<group>"; };
+		A20000000000000000000015 /* SchoolTimetableStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SchoolTimetableStore.swift; sourceTree = "<group>"; };
+		A20000000000000000000016 /* PocketFocusState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PocketFocusState.swift; sourceTree = "<group>"; };
+		A20000000000000000000011 /* SchoolTimetableProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SchoolTimetableProtocol.swift; sourceTree = "<group>"; };
+		A20000000000000000000012 /* SchoolCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SchoolCardView.swift; sourceTree = "<group>"; };
+		A20000000000000000000013 /* PocketTasks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PocketTasks.swift; sourceTree = "<group>"; };
+		A20000000000000000000014 /* PocketFocus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PocketFocus.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -59,6 +73,13 @@
 				A20000000000000000000002 /* ContentView.swift */,
 				A20000000000000000000006 /* LearningPlatformsView.swift */,
 				A20000000000000000000007 /* CampusDirectoryView.swift */,
+				A20000000000000000000010 /* SchoolTimetableView.swift */,
+				A20000000000000000000015 /* SchoolTimetableStore.swift */,
+				A20000000000000000000016 /* PocketFocusState.swift */,
+				A20000000000000000000011 /* SchoolTimetableProtocol.swift */,
+				A20000000000000000000012 /* SchoolCardView.swift */,
+				A20000000000000000000013 /* PocketTasks.swift */,
+				A20000000000000000000014 /* PocketFocus.swift */,
 				A40000000000000000000005 /* Resources */,
 			);
 			path = UPCPocket;
@@ -165,6 +186,13 @@
 				A10000000000000000000001 /* UPCPocketApp.swift in Sources */,
 				A10000000000000000000002 /* ContentView.swift in Sources */,
 				A10000000000000000000004 /* LearningPlatformsView.swift in Sources */,
+				A10000000000000000000010 /* SchoolTimetableView.swift in Sources */,
+				A10000000000000000000015 /* SchoolTimetableStore.swift in Sources */,
+				A10000000000000000000016 /* PocketFocusState.swift in Sources */,
+				A10000000000000000000011 /* SchoolTimetableProtocol.swift in Sources */,
+				A10000000000000000000012 /* SchoolCardView.swift in Sources */,
+				A10000000000000000000013 /* PocketTasks.swift in Sources */,
+				A10000000000000000000014 /* PocketFocus.swift in Sources */,
 				A10000000000000000000005 /* CampusDirectoryView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
