@@ -137,15 +137,39 @@ PY
     for bundle in "$STAGED_APP/PlugIns/PocketWidgets.appex" "$STAGED_APP"; do
       codesign --force --sign - --timestamp=none --generate-entitlement-der --entitlements "$ENTITLEMENTS" "$bundle"
       codesign --verify --strict "$bundle"
-      codesign --display --entitlements - "$bundle" > "$WORK_DIR/signed-entitlements.plist"
-      python3 - "$ENTITLEMENTS" "$WORK_DIR/signed-entitlements.plist" <<'PY'
+      python3 - "$ENTITLEMENTS" "$bundle" <<'PY'
 from pathlib import Path
 import plistlib
+import struct
 import sys
 
-requested, embedded = (plistlib.loads(Path(arg).read_bytes()) for arg in sys.argv[1:])
+# Read the embedded XML entitlement slot AltServer consumes. Newer versions of
+# codesign can print a human-readable entitlement dictionary instead of XML.
+entitlements, bundle = map(Path, sys.argv[1:])
+info = plistlib.loads((bundle / "Info.plist").read_bytes())
+macho = (bundle / info["CFBundleExecutable"]).read_bytes()
+assert struct.unpack_from("<I", macho)[0] == 0xfeedfacf
+offset = 32
+embedded = None
+for _ in range(struct.unpack_from("<I", macho, 16)[0]):
+    command, size = struct.unpack_from("<II", macho, offset)
+    if command == 0x1d:
+        start, length = struct.unpack_from("<II", macho, offset + 8)
+        signature = macho[start:start + length]
+        magic, _, slots = struct.unpack_from(">III", signature)
+        assert magic == 0xfade0cc0
+        for i in range(slots):
+            slot, index = struct.unpack_from(">II", signature, 12 + i * 8)
+            if slot == 5:
+                magic, length = struct.unpack_from(">II", signature, index)
+                assert magic == 0xfade7171
+                embedded = plistlib.loads(signature[index + 8:index + length])
+    offset += size
+requested = plistlib.loads(entitlements.read_bytes())
 if requested != embedded or requested.get("com.apple.security.application-groups") != ["group.org.upcpocket.ios.widgets"]:
-    raise SystemExit("Incorrect App Group in code signature")
+    raise SystemExit("Incorrect App Group in " + bundle.name + " code signature")
+print("Verified App Group in " + bundle.name)
+
 PY
     done
     IPA_NAME="UPCPocket-build-$BUILD_NUMBER-resign-arm64.ipa"
