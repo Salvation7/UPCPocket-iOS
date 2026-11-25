@@ -6,7 +6,7 @@ on:
       first_build_number:
         description: "IPA build number"
         required: true
-        default: "11"
+        default: "12"
         type: string
       second_build_number:
         description: "Optional second IPA for an overwrite test"

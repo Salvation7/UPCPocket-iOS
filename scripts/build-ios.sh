@@ -199,6 +199,13 @@ for number in filter(None, sys.argv[2:4]):
             raise SystemExit(f"Incorrect version or identifier inside {filename}")
         widget_path = "Payload/UPCPocket.app/PlugIns/PocketWidgets.appex/"
         widget = plistlib.loads(archive.read(widget_path + "Info.plist"))
+        # AltServer for Windows builds the extension's registration name from
+        # the two bundle names. Check the actual packaged metadata before upload.
+        for bundle in (info, widget):
+            for key in ("CFBundleName", "CFBundleDisplayName"):
+                name = bundle.get(key, bundle.get("CFBundleName", ""))
+                if not isinstance(name, str) or not name.strip() or not name.isascii() or not name.isprintable():
+                    raise SystemExit(f"Invalid AltServer registration name ({key}) in {bundle['CFBundleIdentifier']}")
         if (widget["CFBundleIdentifier"] != info["CFBundleIdentifier"] + ".widgets"
                 or widget["CFBundleVersion"] != number
                 or widget["CFBundleShortVersionString"] != info["CFBundleShortVersionString"]
