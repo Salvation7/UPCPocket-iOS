@@ -45,7 +45,11 @@ enum PortalData {
             let fields = panel == .todos ? ["task_name", "app_name", "tag_name"] : ["thirdparty_name", "app_name", "task_name"]
             let title = fields.lazy.map { string(row[$0]) }.first { !$0.isEmpty }
             guard let title else { throw CampusOnlineFailure.changed }
-            let note = ["node_name", "inst_status", "task_status", "created", "send_time"].map { string(row[$0]) }.filter { !$0.isEmpty }
+            var note = ["node_name", "inst_status", "task_status", "created", "send_time"].map { string(row[$0]) }.filter { !$0.isEmpty }
+            if panel == .applications, let percent = Int(string(row["percent"])), (0...100).contains(percent),
+               let nodes = row["nodes"] as? [Any], !nodes.isEmpty {
+                note.append("进度 \(percent)% · \(nodes.count) 个节点")
+            }
             return PortalRow(id: index, title: title, note: note.joined(separator: " · "), serviceID: nil)
         }
     }
@@ -95,6 +99,7 @@ struct NativePortalView: View {
                 Button("登录 e 站通") { signIn = true }
             }
             Button("刷新") { refreshID = UUID() }
+            CampusBrowserLink(url: URL(string: "https://service.upc.edu.cn/")!) { Label("进入校方平台办理", systemImage: "arrow.up.forward.app") }
         }
         .navigationTitle("e 站通").navigationBarTitleDisplayMode(.inline)
         .onChange(of: panel) { _, _ in page = 1; rows = []; total = 0 }
@@ -165,7 +170,13 @@ private struct PortalGuide: View {
                 let data = try await session.read("/api/apps/detail", query: [.init(name:"id", value:String(id)), .init(name:"userview", value:"1")])
                 let guide = try PortalData.payload(data)
                 guard Int(PortalData.string(guide["id"])) == id else { throw CampusOnlineFailure.changed }
+                guard PortalData.string(guide["name"]) == item.title else { throw CampusOnlineFailure.changed }
                 var fields = [item.note, PortalData.clean(guide["explain"])]
+                if let forms = guide["forms"] as? [Any], !forms.isEmpty { fields.append("办理表单 · \(forms.count) 份") }
+                for node in (guide["start_node"] as? [PortalData.Object] ?? []).prefix(5) {
+                    let name = PortalData.clean(node["node_name"])
+                    if !name.isEmpty { fields.append("起始环节 · " + name) }
+                }
                 for (key, title) in [("handle_place","办理地点"),("handling_times","办理时间"),("charge","费用")] {
                     let value = PortalData.clean(guide[key])
                     if !value.isEmpty { fields.append(title + " · " + value) }

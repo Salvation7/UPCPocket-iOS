@@ -76,9 +76,15 @@ struct NativeClassroomView: View {
                 }
             }
             Section("节次") {
+                HStack {
+                    preset("上午", 1...4)
+                    preset("下午", 5...8)
+                    preset("晚上", 9...13)
+                }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 44))]) {
                     ForEach(1...13, id: \.self) { p in
                         Button {
+                            invalidate()
                             if periods.contains(p) { periods.remove(p) } else { periods.insert(p) }
                         } label: {
                             Text("\(p)").frame(maxWidth: .infinity, minHeight: 42)
@@ -123,9 +129,12 @@ struct NativeClassroomView: View {
         .environment(\.timeZone, CampusSpaceDate.zone)
         .onChange(of: campus) { _, _ in building = "全部"; buildings = ["全部"]; invalidate() }
         .onChange(of: date) { _, _ in invalidate() }
-        .onChange(of: periods) { _, _ in invalidate() }
         .onChange(of: building) { _, _ in invalidate() }
         .onDisappear { task?.cancel() }
+    }
+
+    private func preset(_ title: String, _ range: ClosedRange<Int>) -> some View {
+        Button(title) { periods = Set(range); search() }.buttonStyle(.bordered)
     }
 
     private func invalidate() {

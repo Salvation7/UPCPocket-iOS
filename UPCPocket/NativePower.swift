@@ -36,7 +36,12 @@ struct NativePowerView: View {
                 }
             }
         }.navigationTitle("宿舍电费")
-        .onAppear { if campus.isEmpty { campus = preferred } }
+        .onAppear {
+            if campus.isEmpty { campus = preferred == "古镇口" ? preferred : "唐岛湾" }
+            if let saved = try? JSONDecoder().decode(ElectricityReading.self, from: stored) {
+                PocketWidgetBridge.publishPower(amount: saved.amount, updatedAt: saved.date)
+            }
+        }
         .sheet(isPresented: $connect) {
             PowerQuerySheet { value in if let data = try? JSONEncoder().encode(value) { stored = data; PocketWidgetBridge.publishPower(amount: value.amount, updatedAt: value.date) } }
         }
@@ -56,7 +61,7 @@ private struct PowerQuerySheet: View {
                 if model.buildings.isEmpty || model.requiresSchoolUI {
                     if let error = model.message { Text(error).font(.footnote).padding(.horizontal) }
                     PowerBrowser(meter:model)
-                    Button("在微信继续授权") { if let url = URL(string:"weixin://") { openURL(url) } }
+                    Button("打开微信查看学校电费服务") { if let url = URL(string:"weixin://") { openURL(url) } }
                 } else {
                     Form {
                         Picker("楼号", selection:$building) {

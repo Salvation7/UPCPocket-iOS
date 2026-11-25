@@ -206,8 +206,8 @@ struct NativeLibrarySeatsView: View {
             NavigationLink { TangdaowanRecordsView() } label: {
                 Label("我的预约", systemImage: "calendar")
             }
-            CampusBrowserLink(url: URL(string: "https://libspace.upc.edu.cn/libseat/")!) {
-                Label("馆方选座与我的预约", systemImage: "person.text.rectangle")
+            NavigationLink { TangdaowanSeatFinder() } label: {
+                Label("座位图与按时段找座", systemImage: "chair.lounge")
             }
         }
     }
@@ -270,6 +270,7 @@ private struct TangdaowanRecordsView: View {
 private struct LibraryRecordsPage: UIViewRepresentable {
     let receive: (Int?, [String: Any]) -> Void
     let reset: () -> Void
+    var layout: ((String, [[String:Any]]) -> Void)? = nil
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -306,8 +307,14 @@ private struct LibraryRecordsPage: UIViewRepresentable {
             let origin = message.frameInfo.securityOrigin
             guard message.frameInfo.isMainFrame, origin.protocol == "https", origin.host == "libspace.upc.edu.cn",
                   message.webView?.url?.host == origin.host,
-                  let body = message.body as? [String: Any], let kind = body["kind"] as? String,
-                  let root = body["root"] as? [String: Any] else { return }
+                  let body = message.body as? [String: Any], let kind = body["kind"] as? String else { return }
+            if kind == "layout" || kind == "search" {
+                guard let scope = body["scope"] as? String, scope.count <= 100,
+                      let seats = body["items"] as? [[String:Any]], seats.count <= 4000 else { return }
+                owner.layout?(scope, seats)
+                return
+            }
+            guard let root = body["root"] as? [String: Any] else { return }
             if kind == "current" { owner.receive(nil, root) }
             else if kind == "history", let page = body["page"] as? Int, (1...100_000).contains(page) { owner.receive(page, root) }
         }
@@ -322,6 +329,13 @@ private struct LibraryRecordsPage: UIViewRepresentable {
           const u = new URL(raw,location.href);
           if (u.origin !== origin) return null;
           if (u.pathname === "/rest/v2/user/reservations") return {kind:"current"};
+          const layout = /^\/rest\/v2\/room\/layoutByDate\/(\d{1,10})\/(\d{4}-\d{2}-\d{2})$/.exec(u.pathname);
+          if (layout) return {kind:"layout",scope:layout[2]+" · 阅览室 "+layout[1]};
+          const search = /^\/rest\/v2\/searchSeats\/(\d{4}-\d{2}-\d{2})\/(\d{1,4})\/(\d{1,4})$/.exec(u.pathname);
+          if (search) {
+            const clock = n => String(Math.floor(n/60)).padStart(2,"0")+":"+String(n%60).padStart(2,"0");
+            return {kind:"search",scope:search[1]+" · "+clock(+search[2])+"–"+clock(+search[3])};
+          }
           const history = /^\/rest\/v2\/history\/([1-9]\d{0,4})\/[1-9]\d{0,3}$/.exec(u.pathname);
           return history ? {kind:"history",page:Number(history[1])} : null;
         } catch { return null; }
@@ -333,6 +347,22 @@ private struct LibraryRecordsPage: UIViewRepresentable {
           if (status === 401 || status === 403) root = {code:12};
           else if (status === 200) {
             const obj = typeof raw === "string" ? JSON.parse(raw) : raw;
+            if (page.kind==="layout" || page.kind==="search") {
+              const rawSeats = page.kind==="layout" ? obj.data?.layout : obj.data?.seats;
+              const clean = [];
+              if (rawSeats && typeof rawSeats==="object" && Object.keys(rawSeats).length <= 4000) {
+                for (const [key,seat] of Object.entries(rawSeats)) {
+                  if (!seat || String(seat.type || "seat").toLowerCase()!=="seat" || !seat.id) continue;
+                  const row=seat.row ?? (key.includes("_") ? key.split("_")[0] : Math.floor(+key/1000));
+                  const col=seat.col ?? (key.includes("_") ? key.split("_")[1] : +key%1000);
+                  const yes = v => v===true || v===1 || v==="true" || v==="1";
+                  clean.push({id:String(seat.id).slice(0,40),name:String(seat.name||seat.id).slice(0,80), row:+row,col:+col,
+                      free:yes(seat.enabled) && [false,0,"false","0"].includes(seat.local) && ["FREE","YESSELECT"].includes(seat.status)});
+                }
+              }
+              window.webkit.messageHandlers.libraryRecords.postMessage({...page,items:clean});
+              return;
+            }
             for (const k of ["code","status","success"]) if (["string","boolean","number"].includes(typeof obj[k])) root[k] = obj[k];
             const rows = page.kind === "history" ? obj.data?.reservations : obj.data;
             if (rows === null && page.kind === "current") root.data = null;
@@ -347,7 +377,9 @@ private struct LibraryRecordsPage: UIViewRepresentable {
             }
           }
         } catch {}
-        window.webkit.messageHandlers.libraryRecords.postMessage({...page,root});
+        if (page.kind==="search" || page.kind==="layout") {
+          window.webkit.messageHandlers.libraryRecords.postMessage({...page,scope:"",items:[]});
+        } else window.webkit.messageHandlers.libraryRecords.postMessage({...page,root});
       }
       const xhrOpen = XMLHttpRequest.prototype.open;
       XMLHttpRequest.prototype.open = function(method,url,...args) {
@@ -741,5 +773,87 @@ private struct RoomSeatMap: View {
         let angle = seat.rotation * Double.pi / 180
         return abs(dx * cos(angle) + dy * sin(angle)) <= Double(seat.frame.width) / 2 &&
             abs(dy * cos(angle) - dx * sin(angle)) <= Double(seat.frame.height) / 2
+    }
+}
+
+private struct TangdaowanSeatFinder: View {
+    struct Seat: Identifiable {
+        let id: String
+        let name: String
+        let position: SeatPosition?
+        let free: Bool
+        init?(_ object: [String:Any]) {
+            guard let id = object["id"] as? String, let name = object["name"] as? String,
+                  !id.isEmpty, let free = object["free"] as? Bool else { return nil }
+            self.id = id; self.name = name; self.free = free
+            if let row = object["row"] as? Int, let col = object["col"] as? Int,
+               (0...200).contains(row), (0...200).contains(col) {
+                position = SeatPosition(id: id, frame: CGRect(x: CGFloat(col * 24), y: CGFloat(row * 24), width: 20, height: 20), rotation: 0)
+            } else { position = nil }
+        }
+    }
+    @State private var official = true
+    @State private var seats: [Seat] = []
+    @State private var scope = ""
+    @State private var selected: Seat?
+    @State private var onlyFree = false
+    @State private var showHidden = false
+    @State private var search = ""
+    @AppStorage("library.tdw.hidden.v1") private var savedHidden = Data()
+    private var hidden: Set<String> { (try? JSONDecoder().decode(Set<String>.self, from: savedHidden)) ?? [] }
+    private func pick(_ id: String) { selected = seats.first { $0.id == id } }
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("视图", selection: $official) {
+                Text("馆方查询与预约").tag(true)
+                Text("座位图与列表").tag(false)
+            }.pickerStyle(.segmented).padding(.horizontal)
+            if let selected {
+                Text("选中 \(selected.name) · \(scope)").font(.subheadline).padding(6)
+            }
+            ZStack {
+                LibraryRecordsPage(receive: { _, _ in }, reset: { seats = []; selected = nil; scope = "" }, layout: { label, raw in
+                    var seen = Set<String>()
+                    seats = raw.compactMap(Seat.init).filter { seen.insert($0.id).inserted }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+                    scope = label; selected = nil
+                })
+                .opacity(official ? 1 : 0).allowsHitTesting(official).accessibilityHidden(!official)
+                if !official {
+                    List {
+                        if scope.isEmpty {
+                            Text("先在馆方页登录并选择阅览室，或按日期和时段查询。这里显示馆方刚返回的座位。")
+                            Button("打开馆方查询") { official = true }
+                        } else {
+                            Section(scope) {
+                                TextField("搜索座号", text: $search)
+                                Toggle("只看可用座位", isOn: $onlyFree)
+                                if !hidden.isEmpty { Toggle("显示已隐藏", isOn: $showHidden) }
+                                let blocked = Set(seats.filter { !$0.free }.map(\.id))
+                                let excluded = showHidden ? Set<String>() : hidden
+                                if scope.contains("阅览室") {
+                                    RoomSeatMap(seats: seats.compactMap(\.position), hidden: excluded, blocked: blocked, choose: pick)
+                                }
+                                if selected != nil {
+                                    Button("返回馆方核对座号、时段并预约") { official = true }
+                                }
+                                ForEach(seats.filter { !excluded.contains($0.id) && (!onlyFree || $0.free) && (search.isEmpty || $0.name.localizedStandardContains(search)) }) { seat in
+                                    Button {
+                                        if seat.free { selected = seat }
+                                    } label: {
+                                        LabeledContent(seat.name, value: seat.free ? "可用" : "不可选")
+                                    }.swipeActions {
+                                        Button(hidden.contains(seat.id) ? "显示" : "隐藏") {
+                                            var set = hidden
+                                            if set.contains(seat.id) { set.remove(seat.id) } else { set.insert(seat.id) }
+                                            if let data = try? JSONEncoder().encode(set) { savedHidden = data }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }.navigationTitle("唐岛湾选座").navigationBarTitleDisplayMode(.inline)
     }
 }

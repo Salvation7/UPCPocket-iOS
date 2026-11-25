@@ -221,10 +221,15 @@ struct PocketFocusView: View {
                     .buttonStyle(.borderedProminent)
                 }
                 if store.state.interval != nil {
+                    if store.state.phase != .study {
+                        Button("跳过") { store.finish() }.buttonStyle(.bordered)
+                    }
                     Button("+5 分钟", action: store.extend).buttonStyle(.bordered)
-                    Button("结束", action: store.finish)
-                        .buttonStyle(.bordered)
-                        .accessibilityIdentifier("focus.finish")
+                    if store.state.phase == .study {
+                        Button("结束", action: store.finish)
+                            .buttonStyle(.bordered)
+                            .accessibilityIdentifier("focus.finish")
+                    }
                 }
             }
             .controlSize(.large)
@@ -382,6 +387,17 @@ private struct FocusStatsSections: View {
     let records: [FocusRecord]
     @State private var selected: Date?
     private let cal = FocusStatistics.calendar
+    private func streak(_ values: [Date: [FocusRecord]], today: Date) -> Int {
+        let days = Set(values.filter { $0.value.contains(where: \.completed) }.keys)
+        var day = today
+        if !days.contains(day) { day = cal.date(byAdding: .day, value: -1, to: day) ?? today }
+        var count = 0
+        while days.contains(day), let previous = cal.date(byAdding: .day, value: -1, to: day) {
+            count += 1
+            day = previous
+        }
+        return count
+    }
     var body: some View {
         let today = FocusStatistics.day(Date())
         let studies = records.filter { $0.phase == .study }
@@ -394,6 +410,7 @@ private struct FocusStatsSections: View {
                 LabeledContent(period == .year ? "本年" : period == .month ? "本月" : "本周", value: FocusStatistics.total(items))
             }
             LabeledContent("累计", value: FocusStatistics.total(studies))
+            LabeledContent("连续打卡", value: "\(streak(byDay, today: today)) 天")
         }
         Section("最近十二周") {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 7), spacing: 3) {

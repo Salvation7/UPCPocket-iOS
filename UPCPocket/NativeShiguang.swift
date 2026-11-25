@@ -197,6 +197,7 @@ struct NativeShiguangView: View {
                 Button("退出石光", role: .destructive) { rows = []; active = nil; page = 1; session.end() }
             } else { Button("登录石光") { login = true } }
             if session.loggedIn || tab == .all { Button("刷新") { revision = UUID() } }
+            CampusBrowserLink(url: URL(string: "https://dekt.upc.edu.cn/")!) { Label("在学校平台报名或签到", systemImage: "person.crop.circle.badge.checkmark") }
         }
         .navigationTitle("石光").navigationBarTitleDisplayMode(.inline)
         .onChange(of: tab) { _,_ in page = 1; rows = []; pages = 0 }
@@ -263,6 +264,12 @@ private struct ActivityDetails: View {
     var body: some View {
         List {
             Text(item.title).font(.headline)
+            if let id = item.activityID {
+                let type = item.practice ? "SocialPractice" : "ActvCamp"
+                if let address = URL(string: "https://dekt.upc.edu.cn/actvMng/actvMngFront!jump\(type)ViewPageForWeb.action?actvModel.activityId=\(id)") {
+                    CampusBrowserLink(url: address) { Label("在校方活动页办理", systemImage: "arrow.up.forward.app") }
+                }
+            }
             if let fields {
                 ForEach(fields.indices, id: \.self) { n in
                     VStack(alignment:.leading) { Text(fields[n]["title"] ?? "").font(.caption); Text(fields[n]["note"] ?? "") }
