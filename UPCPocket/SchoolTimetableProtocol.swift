@@ -106,6 +106,7 @@ enum SchoolTimetableProtocol {
     static func date(_ input: String) -> Date? {
         guard input.range(of: #"^[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}$"#, options: .regularExpression) != nil else { return nil }
         let numbers = input.split(separator: "-").compactMap { Int($0) }
+        guard numbers.count == 3 else { return nil }
         let components = DateComponents(year: numbers[0], month: numbers[1], day: numbers[2])
         guard components.isValidDate(in: calendar) else { return nil }
         return calendar.date(from: components)

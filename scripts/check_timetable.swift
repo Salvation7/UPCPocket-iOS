@@ -24,17 +24,16 @@ struct TimetableRegression {
         } catch TimetableFailure.authentication {}
 
         let dates = (13...19).map { "2026-09-\($0)" }
-        let entry: Object = ["course_name": "合成用例", "lessArr": [1, "1.0", 3, 4], "week": "1～3"]
-        func raw(row: Object?, dates: [String] = dates) throws -> Data {
+        let entry: Object = ["course_name": "合成用例", "lessArr": [1, "1.0", 3, 4], "week": "1~3周，7"]
+        func raw(row: Object?, dates: [String]) throws -> Data {
             var days = [Object](repeating: [:], count: 7)
             if let row { days[0] = ["c_1": [row]] }
             return try json(["classes": days, "weekdays": dates])
         }
         func parse(_ row: Object?) throws -> SchoolClassWeek {
-            try SchoolTimetableProtocol.parseWeek(raw(row: row), term: term, number: 2)
+            try SchoolTimetableProtocol.parseWeek(raw(row: row, dates: dates), term: term, number: 2)
         }
-        var valid = entry
-        valid["week"] = "1~3周，7"
+        let valid = entry
         let week = try parse(valid)
         precondition(week.meetings.map(\.first) == [1, 3] && week.meetings.map(\.last) == [1, 4])
         precondition(week.meetings.last?.time == "09:55–11:30")

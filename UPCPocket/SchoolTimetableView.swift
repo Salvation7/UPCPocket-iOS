@@ -162,6 +162,7 @@ struct SchoolTimetableView: View {
             Button("退出并清除", role: .destructive) { store.logout() }
             Button("取消", role: .cancel) {}
         }
+        .onChange(of: store.cache?.sessionID) { _, _ in detail = nil }
     }
 
     private func meetingButton(_ item: SchoolClassMeeting) -> some View {
@@ -207,7 +208,7 @@ private struct TimetableWeekGrid: View {
                     ForEach(1...count, id: \.self) { Text(String($0)).frame(height: row) }
                 }.font(.caption).foregroundStyle(.secondary)
                 ForEach(week.dates, id: \.self) { date in
-                    let lanes = lanes(date)
+                    let lanes = self.lanes(date)
                     VStack(spacing: 0) {
                         Text(TimetableDisplayDate.format(date, "E\nM/d")).multilineTextAlignment(.center)
                             .font(.caption).frame(height: row)

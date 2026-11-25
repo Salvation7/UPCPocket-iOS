@@ -47,7 +47,7 @@ private enum TimetableVault {
     }
 
     static func read(_ id: UUID) throws -> TimetableSession {
-        var query = query(id)
+        var query = Self.query(id)
         query[kSecReturnData as String] = true
         var result: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data,
@@ -57,7 +57,7 @@ private enum TimetableVault {
     }
 
     static func save(_ session: TimetableSession) throws {
-        let query = query(session.id)
+        let query = Self.query(session.id)
         let data = try JSONEncoder().encode(session)
         let attrs = [kSecValueData as String: data]
         let status = SecItemUpdate(query as CFDictionary, attrs as CFDictionary)
@@ -85,26 +85,29 @@ private enum TimetableVault {
 
     static func remove(_ id: UUID) throws {
         let status = SecItemDelete(query(id) as CFDictionary)
-        let file = try file(id)
+        let file = try Self.file(id)
         if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
         guard status == errSecSuccess || status == errSecItemNotFound else { throw TimetableFailure.storage }
     }
 }
 
-private final class TimetableTransport: NSObject, URLSessionTaskDelegate {
-    private lazy var client: URLSession = {
+private final class TimetableRedirectBlocker: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+private final class TimetableTransport {
+    private let client: URLSession
+    init() {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
         config.urlCredentialStorage = nil
         config.urlCache = nil
         config.timeoutIntervalForRequest = 20
-        return URLSession(configuration: config, delegate: self, delegateQueue: nil)
-    }()
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(nil)
+        client = URLSession(configuration: config, delegate: TimetableRedirectBlocker(), delegateQueue: nil)
     }
 
     func close() { client.invalidateAndCancel() }
@@ -126,6 +129,7 @@ private final class TimetableTransport: NSObject, URLSessionTaskDelegate {
             request.httpBody = Data("year=\(year)&term=\(semester)&week=\(week)&type=2".utf8)
         }
         let (stream, response) = try await client.bytes(for: request)
+        defer { stream.task.cancel() }
         guard let http = response as? HTTPURLResponse, http.url == url else { throw TimetableFailure.service }
         switch http.statusCode {
         case 200: break
