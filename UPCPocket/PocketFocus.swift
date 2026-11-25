@@ -105,6 +105,8 @@ final class PocketFocusStore: ObservableObject {
 }
 
 struct PocketFocusView: View {
+    @EnvironmentObject private var tasks: PocketTaskStore
+    @AppStorage("pocket.todoPlacement") private var placement = "课表"
     @ObservedObject var store: PocketFocusStore
     @Environment(\.scenePhase) private var scenePhase
     @State private var showSettings = false
@@ -126,6 +128,7 @@ struct PocketFocusView: View {
                 .pickerStyle(.segmented)
                 .disabled(store.state.interval != nil)
                 timerCard
+                if placement == "专注" { PocketTaskSummary(store: tasks) }
                 summary
                 if let issue = store.notificationIssue {
                     Text(issue).font(.footnote).foregroundStyle(CampusColors.muted)

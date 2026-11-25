@@ -1,0 +1,170 @@
+import SwiftUI
+
+enum PortalPanel: String, CaseIterable {
+    case catalog = "事项指南", todos = "待处理", applications = "我的在办"
+}
+
+struct PortalRow: Identifiable {
+    let id: Int
+    let title: String
+    let note: String
+    let serviceID: Int?
+}
+
+enum PortalData {
+    typealias Object = [String: Any]
+    static func payload(_ data: Data) throws -> Object {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? Object,
+              let code = Int(string(root["e"])) else { throw CampusOnlineFailure.changed }
+        if [10042, 100421, 30000].contains(code) { throw CampusOnlineFailure.login }
+        guard code == 0, let body = root["d"] as? Object else { throw CampusOnlineFailure.unavailable }
+        return body
+    }
+    static func string(_ raw: Any?) -> String {
+        (raw as? String ?? (raw as? NSNumber)?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    static func clean(_ raw: Any?) -> String {
+        var value = string(raw).replacingOccurrences(of: "(?is)<(script|style)\\b[^>]*>.*?</\\1>", with: "", options: .regularExpression)
+        value = value.replacingOccurrences(of: "(?i)</?(p|br|div|li)\\b[^>]*>", with: "\n", options: .regularExpression)
+        value = value.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+        for (escaped, plain) in [("&nbsp;", " "), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&amp;", "&")] {
+            value = value.replacingOccurrences(of: escaped, with: plain)
+        }
+        return String(value.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }.joined(separator: "\n").prefix(8000))
+    }
+    static func list(_ body: Object, panel: PortalPanel) throws -> [PortalRow] {
+        guard let list = body["list"] as? [Object] else { throw CampusOnlineFailure.changed }
+        return try list.enumerated().compactMap { index, row in
+            if panel == .catalog {
+                if ["1", "true"].contains(string(row["is_folder"]).lowercased()) { return nil }
+                let name = string(row["name"])
+                guard !name.isEmpty, let key = Int(string(row["id"])), key > 0 else { throw CampusOnlineFailure.changed }
+                return PortalRow(id: index, title: name, note: string(row["departName"]), serviceID: key)
+            }
+            let fields = panel == .todos ? ["task_name", "app_name", "tag_name"] : ["thirdparty_name", "app_name", "task_name"]
+            let title = fields.lazy.map { string(row[$0]) }.first { !$0.isEmpty }
+            guard let title else { throw CampusOnlineFailure.changed }
+            let note = ["node_name", "inst_status", "task_status", "created", "send_time"].map { string(row[$0]) }.filter { !$0.isEmpty }
+            return PortalRow(id: index, title: title, note: note.joined(separator: " · "), serviceID: nil)
+        }
+    }
+}
+
+struct NativePortalView: View {
+    @StateObject private var session = CampusReadSession(host: "service.upc.edu.cn")
+    @State private var panel = PortalPanel.catalog
+    @State private var keyword = ""
+    @State private var page = 1
+    @State private var refreshID = UUID()
+    @State private var signIn = false
+    @State private var selected: PortalRow?
+    @State private var rows: [PortalRow] = []
+    @State private var total = 0
+    @State private var busy = false
+    @State private var error: String?
+    private var selection: String { "\(panel.rawValue)-\(page)-\(session.generation)-\(refreshID)" }
+    var body: some View {
+        List {
+            Picker("事项类型", selection: $panel) {
+                ForEach(PortalPanel.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.segmented)
+            if panel == .catalog {
+                TextField("搜索事项或部门", text: $keyword).accessibilityIdentifier("portal.search")
+            }
+            if busy { ProgressView("正在读取事项") }
+            if let error { Text(error).foregroundStyle(.secondary) }
+            ForEach(rows.filter { panel != .catalog || keyword.isEmpty || ($0.title + $0.note).localizedCaseInsensitiveContains(keyword) }) { row in
+                if row.serviceID != nil {
+                    Button { selected = row } label: { rowLabel(row) }
+                } else { rowLabel(row) }
+            }
+            if !busy && error == nil && rows.isEmpty && (panel == .catalog || session.loggedIn) { Text("暂无事项") }
+            if panel != .catalog && session.loggedIn {
+                HStack {
+                    Button("上一页") { page -= 1 }.disabled(page <= 1)
+                    Spacer()
+                    Text("第\(page)页")
+                    Spacer()
+                    Button("下一页") { page += 1 }.disabled(page * 20 >= total)
+                }.buttonStyle(.borderless)
+            }
+            if session.loggedIn {
+                Button("退出 e 站通", role: .destructive) { selected = nil; rows = []; session.end() }
+            } else {
+                Button("登录 e 站通") { signIn = true }
+            }
+            Button("刷新") { refreshID = UUID() }
+        }
+        .navigationTitle("e 站通").navigationBarTitleDisplayMode(.inline)
+        .onChange(of: panel) { _, _ in page = 1; rows = []; total = 0 }
+        .task(id: selection) { await load() }
+        .sheet(isPresented: $signIn) {
+            CampusServiceSignIn(session: session, entry: URL(string: "https://service.upc.edu.cn/site/login/cas-login")!)
+        }
+        .sheet(item: $selected) { row in NavigationStack { PortalGuide(session: session, item: row) } }
+    }
+    private func rowLabel(_ row: PortalRow) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(row.title).foregroundStyle(.primary)
+            if !row.note.isEmpty { Text(row.note).font(.caption).foregroundStyle(.secondary) }
+        }
+    }
+    private func load() async {
+        rows = []; total = 0; error = nil
+        guard panel == .catalog || session.loggedIn else { busy = false; return }
+        let key = selection
+        busy = true
+        defer { if selection == key && !Task.isCancelled { busy = false } }
+        do {
+            let path = panel == .catalog ? "/api/apps/list" : (panel == .todos ? "/site/my-task/todo" : "/site/process/inst-list")
+            let query = panel == .catalog ? [] : [URLQueryItem(name:"p", value:String(page)), .init(name:"page_size", value:"20"), .init(name:"status", value:"1")]
+            let data = try await session.read(path, query: query)
+            let body = try PortalData.payload(data)
+            let parsed = try PortalData.list(body, panel: panel)
+            guard !Task.isCancelled, key == selection else { return }
+            rows = parsed
+            total = Int(PortalData.string(body["total"])) ?? parsed.count
+        } catch {
+            if !Task.isCancelled && key == selection { self.error = error.localizedDescription }
+        }
+    }
+}
+
+private struct PortalGuide: View {
+    @ObservedObject var session: CampusReadSession
+    let item: PortalRow
+    @Environment(\.dismiss) var dismiss
+    @State var values: [String] = []
+    @State var error: String?
+    var body: some View {
+        List {
+            Text(item.title).font(.headline)
+            if let error { Text(error) }
+            else if values.isEmpty { ProgressView() }
+            ForEach(values.indices, id: \.self) { Text(values[$0]).textSelection(.enabled) }
+        }
+        .navigationTitle("办事指南").navigationBarTitleDisplayMode(.inline)
+        .toolbar { Button("完成") { dismiss() } }
+        .task {
+            guard let id = item.serviceID else { return }
+            do {
+                let data = try await session.read("/api/apps/detail", query: [.init(name:"id", value:String(id)), .init(name:"userview", value:"1")])
+                let guide = try PortalData.payload(data)
+                guard Int(PortalData.string(guide["id"])) == id else { throw CampusOnlineFailure.changed }
+                var fields = [item.note, PortalData.clean(guide["explain"])]
+                for (key, title) in [("handle_place","办理地点"),("handling_times","办理时间"),("charge","费用")] {
+                    let value = PortalData.clean(guide[key])
+                    if !value.isEmpty { fields.append(title + " · " + value) }
+                }
+                for material in (guide["detailed_information"] as? [PortalData.Object] ?? []).prefix(40) {
+                    if ["person", "person_tel"].contains(PortalData.string(material["field"])) { continue }
+                    let value = PortalData.clean(material["value"])
+                    if !value.isEmpty { fields.append([PortalData.clean(material["label"]), value].filter { !$0.isEmpty }.joined(separator:" · ")) }
+                }
+                values = fields.filter { !$0.isEmpty }
+                if values.isEmpty { values = ["学校暂未提供办理说明。"] }
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+}

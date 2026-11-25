@@ -41,6 +41,8 @@ struct TimetableTodaySummary: View {
 }
 
 struct SchoolTimetableView: View {
+    @EnvironmentObject private var tasks: PocketTaskStore
+    @AppStorage("pocket.todoPlacement") private var placement = "课表"
     @ObservedObject var store: SchoolTimetableStore
     @State private var detail: SchoolClassMeeting?
     @State private var confirmLogout = false
@@ -62,6 +64,7 @@ struct SchoolTimetableView: View {
                         .accessibilityLabel("课表操作")
                     }
                 }
+                if placement == "课表" { PocketTaskSummary(store: tasks) }
                 if store.authenticated {
                     if let index = store.cache?.index, let term = store.selectedTerm {
                         Picker("学期", selection: Binding(get: { term }, set: { store.select($0, week: index.initialWeek(for: $0)) })) {
@@ -148,7 +151,7 @@ struct SchoolTimetableView: View {
                         LabeledContent("节次", value: item.periodLabel)
                         LabeledContent("时间", value: item.time ?? "待确认")
                         LabeledContent("教学周", value: item.weekLabel)
-                        if let room = item.room { LabeledContent("地点", value: room) }
+                        if let room = item.room { NavigationLink { CampusMapView(query: room) } label: { LabeledContent("地点", value: room) } }
                         if let teacher = item.teacher { LabeledContent("教师", value: teacher) }
                         if let type = item.courseType { LabeledContent("课程类型", value: type) }
                         if let credit = item.credit { LabeledContent("学分", value: credit) }
@@ -246,7 +249,7 @@ private struct TimetableWeekGrid: View {
 private struct TimetableLoginSheet: View {
     @ObservedObject var store: SchoolTimetableStore
     let id: UUID
-    @State private var website = WKWebsiteDataStore.nonPersistent()
+    @State private var website = CampusIdentity.website
     @State private var webError: String?
 
     var body: some View {

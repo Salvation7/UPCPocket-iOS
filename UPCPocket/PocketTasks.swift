@@ -94,6 +94,7 @@ final class PocketTaskStore: ObservableObject {
         self.defaults = defaults
         tasks = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode([PocketTask].self, from: $0) } ?? []
         restoreUpcomingReminders()
+        PocketWidgetBridge.publishTasks(pending)
     }
 
     var pending: [PocketTask] {
@@ -149,6 +150,7 @@ final class PocketTaskStore: ObservableObject {
     }
 
     private func persist() {
+        PocketWidgetBridge.publishTasks(pending)
         if let data = try? JSONEncoder().encode(tasks) { defaults.set(data, forKey: key) }
     }
 

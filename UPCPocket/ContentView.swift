@@ -5,19 +5,36 @@ struct ContentView: View {
     @AppStorage("services.learning-platforms.pinned") private var learningPlatformsPinned = false
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var tab: PocketTab = .home
+    @State private var routes: [PocketWidgetKind] = []
+    @AppStorage("appearance.mode") private var mode = "跟随系统"
     @StateObject private var timetable = SchoolTimetableStore()
     @StateObject private var tasks = PocketTaskStore()
     @StateObject private var focus = PocketFocusStore()
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $routes) {
             page
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(CampusColors.page.ignoresSafeArea())
                 .safeAreaInset(edge: .bottom, spacing: 0) { dock }
                 .toolbar(.hidden, for: .navigationBar)
+                .navigationDestination(for: PocketWidgetKind.self) { kind in
+                    switch kind {
+                    case .tasks: PocketTasksView(store: tasks).toolbar(.visible, for: .navigationBar)
+                    case .power: NativePowerView().toolbar(.visible, for: .navigationBar)
+                    case .balance: SchoolCardView().toolbar(.visible, for: .navigationBar)
+                    case .today, .week: SchoolTimetableView(store: timetable).environmentObject(tasks)
+                    }
+                }
         }
         .tint(CampusColors.accent)
+        .preferredColorScheme(mode == "深色" ? .dark : mode == "浅色" ? .light : nil)
+        .onReceive(timetable.$cache) { PocketWidgetBridge.publishTimetable($0) }
+        .onOpenURL { url in
+            guard let kind = PocketWidgetKind(url: url) else { return }
+            tab = kind == .today || kind == .week ? .timetable : .home
+            routes = tab == .timetable ? [] : [kind]
+        }
     }
 
     @ViewBuilder private var page: some View {
@@ -25,11 +42,11 @@ struct ContentView: View {
         case .home:
             CampusDashboard(learningPlatformsPinned: $learningPlatformsPinned, timetable: timetable, tasks: tasks) { tab = $0 }
         case .timetable:
-            SchoolTimetableView(store: timetable)
+            SchoolTimetableView(store: timetable).environmentObject(tasks)
         case .services:
             CampusServicesView(learningPlatformsPinned: $learningPlatformsPinned)
         case .focus:
-            PocketFocusView(store: focus)
+            PocketFocusView(store: focus).environmentObject(tasks)
         }
     }
 
@@ -111,6 +128,9 @@ private enum PocketTab: String, CaseIterable, Identifiable {
 }
 
 private struct CampusDashboard: View {
+    @AppStorage("home.webPins") private var webPins = ""
+    @AppStorage("home.pinnedServices") private var pinned = CampusService.initialPins
+    @ObservedObject private var card = SchoolCardStore.shared
     @Binding var learningPlatformsPinned: Bool
     @ObservedObject var timetable: SchoolTimetableStore
     @ObservedObject var tasks: PocketTaskStore
@@ -161,7 +181,7 @@ private struct CampusDashboard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             NavigationLink {
-                PocketSettings()
+                PocketSettings(timetable: timetable)
             } label: {
                 CampusIconBadge(systemImage: "gearshape", diameter: 48)
             }
@@ -213,11 +233,14 @@ private struct CampusDashboard: View {
                     .accessibilityIdentifier(service == .learning ? "pinned-learning-platforms" : "home-service-\(service.rawValue)")
                 }
             }
+            ForEach(CampusWebPage.catalog.filter { webPins.components(separatedBy: "\n").contains($0.id) }) { page in
+                CampusWebPageRow(page: page).campusCard()
+            }
         }
     }
 
     private var homeServices: [CampusService] {
-        let defaults: [CampusService] = [.electricity, .classrooms, .library, .secondClassroom]
+        let defaults = pinned.split(separator: ",").compactMap { CampusService(rawValue: String($0)) }
         return learningPlatformsPinned ? defaults + [.learning] : defaults
     }
 
@@ -235,7 +258,7 @@ private struct CampusDashboard: View {
                 } label: {
                     HStack {
                         VStack(alignment: .leading, spacing: 5) {
-                            Text("查看本人余额").font(.headline)
+                            Text(card.balance.map { SchoolCardProtocol.money($0.total) } ?? "查看本人余额").font(.headline).monospacedDigit()
                             Text("学校校园卡服务")
                                 .font(.subheadline)
                                 .foregroundStyle(CampusColors.muted)
@@ -309,6 +332,10 @@ private struct CampusPage<Content: View>: View {
 }
 
 private struct PocketSettings: View {
+    @ObservedObject var timetable: SchoolTimetableStore
+    @AppStorage("pocket.preferredCampus") private var preferred = "唐岛湾"
+    @AppStorage("pocket.todoPlacement") private var placement = "课表"
+    @AppStorage("appearance.mode") private var mode = "跟随系统"
     @AppStorage("step1.overlay-install-check") private var updateCheckEnabled = false
 
     private let buildNumber =
@@ -316,6 +343,44 @@ private struct PocketSettings: View {
 
     var body: some View {
         Form {
+            Section("学校服务") {
+                NavigationLink("学校账号") { SchoolAccountSettings(timetable: timetable) }
+            }
+            Section("校园偏好") {
+                Picker("常用校区", selection: $preferred) {
+                    ForEach(["唐岛湾","古镇口"], id: \.self) { Text($0).tag($0) }
+                }
+                Picker("日程待办位置", selection: $placement) {
+                    ForEach(["课表","专注"], id: \.self) { Text($0).tag($0) }
+                }
+            }
+            Section("外观") {
+                Picker("配色", selection: $mode) {
+                    ForEach(["跟随系统","浅色","深色"], id: \.self) { Text($0).tag($0) }
+                }
+            }
+            Section {
+                NavigationLink("桌面小组件") {
+                    List {
+                        Text("长按 iPhone 主屏幕空白处，轻点“编辑”→“添加小组件”，搜索 UPC Pocket。")
+                        Text("可选今日课表、本周课表、校园卡余额、电量和待办。请先在 App 中同步对应数据。")
+                    }.navigationTitle("桌面小组件")
+                }
+                NavigationLink("校园官方网页") {
+                    List(CampusWebPage.catalog) { page in CampusWebPageRow(page: page) }.navigationTitle("校园官方网页")
+                }
+                NavigationLink("关于 UPC Pocket") {
+                    List {
+                        LabeledContent("iOS 版本", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
+                        LabeledContent("构建号", value: buildNumber)
+                        LabeledContent("移植依据", value: "Android 2.1.0")
+                        ShareLink(item: "UPC Pocket iOS · 构建 " + buildNumber + "\n系统 " + UIDevice.current.systemVersion + "\n设备 " + UIDevice.current.model) {
+                            Label("分享版本与设备诊断信息", systemImage: "square.and.arrow.up")
+                        }
+                        Text("使用 AltServer 安装下一版 IPA，并沿用原签名账号，即可覆盖更新。")
+                    }.navigationTitle("关于 UPC Pocket")
+                }
+            }
             Section("自测") {
                 Text(verbatim: "构建号 \(buildNumber)")
                     .monospacedDigit()

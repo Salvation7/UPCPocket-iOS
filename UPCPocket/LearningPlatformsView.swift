@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct CampusServicesView: View {
+    @AppStorage("home.pinnedServices") private var pinned = CampusService.initialPins
     @Binding var learningPlatformsPinned: Bool
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var query = ""
@@ -169,7 +170,9 @@ struct CampusServicesView: View {
     }
 
     private func serviceRow(_ service: CampusService) -> some View {
-        HStack(spacing: 2) {
+        let saved = pinned.split(separator: ",").map(String.init)
+        let isPinned = service == .learning ? learningPlatformsPinned : saved.contains(service.rawValue)
+        return HStack(spacing: 2) {
             NavigationLink {
                 service.destination(learningPlatformsPinned: $learningPlatformsPinned)
             } label: {
@@ -190,21 +193,26 @@ struct CampusServicesView: View {
             .accessibilityHint(service.summary)
             .accessibilityIdentifier(service.accessibilityIdentifier)
 
-            if service == .learning {
+            Group {
                 Button {
-                    learningPlatformsPinned.toggle()
+                    if service == .learning { learningPlatformsPinned.toggle() }
+                    else {
+                        var updated = saved.filter { $0 != service.rawValue }
+                        if !isPinned { updated.append(service.rawValue) }
+                        pinned = updated.joined(separator: ",")
+                    }
                 } label: {
-                    Image(systemName: learningPlatformsPinned ? "pin.fill" : "pin")
+                    Image(systemName: isPinned ? "pin.fill" : "pin")
                         .font(.subheadline.weight(.medium))
-                        .foregroundStyle(learningPlatformsPinned ? CampusColors.accent : CampusColors.muted)
+                        .foregroundStyle(isPinned ? CampusColors.accent : CampusColors.muted)
                         .frame(width: 40, height: 40)
-                        .background(learningPlatformsPinned ? CampusColors.badge : Color.clear, in: Circle())
+                        .background(isPinned ? CampusColors.badge : Color.clear, in: Circle())
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(learningPlatformsPinned ? "取消固定学习平台" : "固定学习平台到首页")
-                .accessibilityIdentifier("service-pin-learning-platforms")
+                .accessibilityLabel(isPinned ? "从首页移除" + service.title : "固定到首页" + service.title)
+                .accessibilityIdentifier("service-pin-" + service.accessibilityIdentifier)
                 .padding(.trailing, 4)
             }
         }
@@ -224,15 +232,18 @@ fileprivate enum CampusServiceCategory: String, CaseIterable, Identifiable {
 }
 
 enum CampusService: String, CaseIterable, Identifiable {
+    static let initialPins = "electricity,classrooms,library,secondClassroom"
     case learning, classrooms, library
     case electricity, campusCardBalance, campusCardTopUp, campusCardTransactions
     case campusMap, directory, secondClassroom, servicePortal
-    case campusWeb
+    case campusWeb, sports, swimming
 
     var id: Self { self }
 
     var title: String {
         switch self {
+        case .sports: "体育馆预约"
+        case .swimming: "游泳馆预约"
         case .learning: "学习平台"
         case .classrooms: "空闲教室"
         case .library: "图书馆"
@@ -250,23 +261,27 @@ enum CampusService: String, CaseIterable, Identifiable {
 
     var summary: String {
         switch self {
+        case .sports: "场地与场次"
+        case .swimming: "唐岛湾 · 预约泳池时段"
         case .learning: "课程平台 · 网页登录"
-        case .classrooms: "两校区 · 官方查询页"
+        case .classrooms: "按校区、教学楼和节次查询"
         case .library: "座位预约与图书馆官网"
         case .electricity: "唐岛湾 / 古镇口"
         case .campusCardBalance: "学校校园卡服务"
-        case .campusCardTopUp: "充值入口说明"
+        case .campusCardTopUp: "本人校园卡 · 微信充值"
         case .campusCardTransactions: "收支与账单"
-        case .campusMap: "学校官网地图入口"
+        case .campusMap: "地点搜索 · 步行与骑行路线"
         case .directory: "办事窗口、电话和地址"
-        case .secondClassroom: "第二课堂 · 官方网页"
-        case .servicePortal: "学校一站式服务平台"
+        case .secondClassroom: "活动、我的参与与学分"
+        case .servicePortal: "事项指南、待处理与我的在办"
         case .campusWeb: "校历、课表和常用入口"
         }
     }
 
     var systemImage: String {
         switch self {
+        case .sports: "sportscourt"
+        case .swimming: "figure.pool.swim"
         case .learning: "graduationcap"
         case .classrooms: "door.left.hand.open"
         case .library: "book.fill"
@@ -285,7 +300,7 @@ enum CampusService: String, CaseIterable, Identifiable {
     fileprivate var category: CampusServiceCategory {
         switch self {
         case .learning, .classrooms, .library: .study
-        case .electricity, .campusCardBalance, .campusCardTopUp, .campusCardTransactions: .life
+        case .electricity, .sports, .swimming, .campusCardBalance, .campusCardTopUp, .campusCardTransactions: .life
         case .campusMap, .directory, .secondClassroom, .servicePortal: .growth
         case .campusWeb: .official
         }
@@ -310,31 +325,16 @@ enum CampusService: String, CaseIterable, Identifiable {
             SchoolCardView()
         case .campusWeb:
             CampusWebPagesView(title: title, description: nil, pages: CampusWebPage.catalog)
-        default:
-            CampusWebPagesView(title: title, description: availability, pages: pages)
-        }
-    }
-
-    private var availability: String {
-        switch self {
-        case .electricity: "古镇口可打开学校电费查询页。唐岛湾电量查询尚未接入 iOS 版。"
-        case .campusCardTopUp: "iOS 版尚未接入校园卡充值，可在数字石大查看学校提供的校园卡入口。"
-        case .campusCardTransactions: "iOS 版尚未接入校园卡交易查询，可在数字石大查看学校提供的校园卡入口。"
-        case .campusMap: "iOS 版尚未接入校内导航，可从学校官网打开校园地图。"
-        default: "服务在学校网页中办理。如需登录，请在浏览器中完成。"
-        }
-    }
-
-    private var pages: [CampusWebPage] {
-        switch self {
-        case .classrooms: [.classrooms]
-        case .library: [.librarySeats, .libraryHome]
-        case .electricity: [.guzhenkouPower]
-        case .secondClassroom: [.secondClassroom]
-        case .servicePortal: [.servicePortal]
-        case .campusCardTopUp, .campusCardTransactions: [.digitalCampus]
-        case .campusMap: [.universityHome]
-        case .learning, .directory, .campusWeb, .campusCardBalance: []
+        case .classrooms: NativeClassroomView()
+        case .library: NativeLibrarySeatsView()
+        case .electricity: NativePowerView()
+        case .campusMap: CampusMapView()
+        case .campusCardTopUp: SchoolCardView(section: .recharge)
+        case .campusCardTransactions: SchoolCardView(section: .history)
+        case .secondClassroom: NativeShiguangView()
+        case .servicePortal: NativePortalView()
+        case .sports: CampusSportsView(pool: false)
+        case .swimming: CampusSportsView(pool: true)
         }
     }
 }
@@ -392,29 +392,35 @@ private struct CampusWebPagesView: View {
     }
 }
 
-private struct CampusWebPageRow: View {
+struct CampusWebPageRow: View {
+    @AppStorage("home.webPins") private var webPins = ""
     let page: CampusWebPage
 
     var body: some View {
         if let url = URL(string: page.address) {
-            Link(destination: url) {
-                HStack(spacing: 0) {
+            HStack(spacing: 0) {
+                CampusBrowserLink(url: url) {
                     CampusServiceRowLabel(title: page.title, summary: page.summary, systemImage: page.systemImage)
-                    Image(systemName: "arrow.up.right")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(CampusColors.accent)
-                        .padding(.trailing, 14)
-                        .accessibilityHidden(true)
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel(page.title)
+                Spacer(minLength: 0)
+                let pinned = webPins.components(separatedBy: "\n").contains(page.id)
+                Button {
+                    var ids = webPins.components(separatedBy: "\n").filter { !$0.isEmpty && $0 != page.id }
+                    if !pinned { ids.append(page.id) }
+                    webPins = ids.joined(separator: "\n")
+                } label: {
+                    Image(systemName: pinned ? "pin.fill" : "pin").frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel((pinned ? "从首页移除" : "固定到首页") + page.title)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(page.title)
-            .accessibilityHint("在浏览器打开")
         }
     }
 }
 
-private struct CampusWebPage: Identifiable {
+struct CampusWebPage: Identifiable {
     let title: String
     let summary: String
     let systemImage: String
@@ -434,7 +440,7 @@ private struct CampusWebPage: Identifiable {
     static let schools = Self(title: "学院官网", summary: "教学科研单位", systemImage: "globe", address: "https://www.upc.edu.cn/jxkydw.htm")
     static let guzhenkouPower = Self(title: "古镇口电费", summary: "学校查询页", systemImage: "bolt.fill", address: "https://gzkdf.upc.edu.cn/acmswx/index.aspx")
     static let secondClassroom = Self(title: "石光", summary: "学校第二课堂平台", systemImage: "chart.line.uptrend.xyaxis", address: "https://dekt.upc.edu.cn/")
-    static let servicePortal = Self(title: "e站通", summary: "学校一站式服务平台", systemImage: "building.columns.fill", address: "https://service.upc.edu.cn/")
+    static let servicePortal = Self(title: "e站通", summary: "事项指南、待处理与我的在办", systemImage: "building.columns.fill", address: "https://service.upc.edu.cn/")
     static let universityHome = Self(title: "学校官网", summary: "从首页的“校园地图”入口查看", systemImage: "map", address: "https://www.upc.edu.cn/")
 
     static let catalog: [Self] = [
@@ -459,7 +465,7 @@ struct LearningPlatformsView: View {
                 Section {
                     ForEach(Self.groups[index]) { entry in
                         if let url = URL(string: entry.address) {
-                            Link(destination: url) {
+                            CampusBrowserLink(url: url) {
                                 HStack {
                                     Text(entry.title)
                                     Spacer()

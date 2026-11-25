@@ -87,6 +87,9 @@ private struct DirectoryOfficeDetail: View {
                     LabeledContent("地点", value: location)
                         .textSelection(.enabled)
                 }
+                if let target = office.mapTarget {
+                    NavigationLink("在校园地图查看") { CampusMapView(campusID: target.campus, placeID: target.placeId) }
+                }
                 if let duties = office.duties { Text(duties) }
             }
             if let topics = office.consultations, !topics.isEmpty {
@@ -147,6 +150,8 @@ private struct DirectoryUnit: Decodable {
 
 private struct DirectoryOffice: Decodable, Identifiable {
     let id: String
+    struct MapTarget: Decodable { let campus: String; let placeId: String }
+    let mapTarget: MapTarget?
     let unitId: String
     let name: String
     let category: String

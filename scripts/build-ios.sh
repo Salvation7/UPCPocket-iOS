@@ -24,9 +24,12 @@ fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 
 # Keep dispatch input out of shell commands, and use a CFBundleVersion-compatible range.
 [[ "$FIRST_BUILD_NUMBER" =~ ^[1-9][0-9]{0,3}$ ]] || fail 'First build number must be an integer from 1 to 9999.'
-SECOND_BUILD_NUMBER="${SECOND_BUILD_NUMBER:-$((FIRST_BUILD_NUMBER + 1))}"
-[[ "$SECOND_BUILD_NUMBER" =~ ^[1-9][0-9]{0,3}$ ]] || fail 'Second build number must be an integer from 1 to 9999.'
-(( SECOND_BUILD_NUMBER > FIRST_BUILD_NUMBER )) || fail 'The second build number must be greater than the first.'
+BUILD_NUMBERS=("$FIRST_BUILD_NUMBER")
+if [[ -n "$SECOND_BUILD_NUMBER" ]]; then
+  [[ "$SECOND_BUILD_NUMBER" =~ ^[1-9][0-9]{0,3}$ ]] || fail 'Second build number must be an integer from 1 to 9999.'
+  (( SECOND_BUILD_NUMBER > FIRST_BUILD_NUMBER )) || fail 'The second build number must be greater than the first.'
+  BUILD_NUMBERS+=("$SECOND_BUILD_NUMBER")
+fi
 [[ "$(uname -s)" == Darwin ]] || fail 'This script needs macOS and full Xcode; use the iOS GitHub Actions workflow from Windows.'
 [[ -f "$PROJECT/project.pbxproj" ]] || fail "Xcode project is missing: $PROJECT"
 
@@ -51,6 +54,15 @@ if [[ "$MODE" == all || "$MODE" == test ]]; then
   xcrun swiftc "$ROOT_DIR/UPCPocket/PocketFocusState.swift" \
     "$ROOT_DIR/scripts/check_focus.swift" -o "$WORK_DIR/check-focus"
   "$WORK_DIR/check-focus" | tee "$DIAGNOSTICS_DIR/focus-check.log"
+  xcrun swiftc "$ROOT_DIR/UPCPocket/SchoolCardProtocol.swift" \
+    "$ROOT_DIR/scripts/check_card.swift" -o "$WORK_DIR/check-card"
+  "$WORK_DIR/check-card" | tee "$DIAGNOSTICS_DIR/card-check.log"
+  xcrun swiftc "$ROOT_DIR/UPCPocket/CampusMapData.swift" \
+    "$ROOT_DIR/scripts/check_campus_map.swift" -o "$WORK_DIR/check-map"
+  "$WORK_DIR/check-map" "$ROOT_DIR/UPCPocket/Resources/campus_map.json" | tee "$DIAGNOSTICS_DIR/map-check.log"
+  xcrun swiftc "$ROOT_DIR/UPCPocket/CampusSpacesProtocol.swift" \
+    "$ROOT_DIR/scripts/check_spaces.swift" -o "$WORK_DIR/check-spaces"
+  "$WORK_DIR/check-spaces" | tee "$DIAGNOSTICS_DIR/spaces-check.log"
   # Xcode validates this exact device/runtime rather than silently picking another OS.
   RESULT_BUNDLE="$DIAGNOSTICS_DIR/SimulatorTests-$(date -u +%Y%m%dT%H%M%SZ)-$$.xcresult"
   xcodebuild -project "$PROJECT" -scheme "$SCHEME" -showdestinations 2>&1 \
@@ -69,7 +81,7 @@ if [[ "$MODE" == all || "$MODE" == test ]]; then
 fi
 
 if [[ "$MODE" == all || "$MODE" == package ]]; then
-  for BUILD_NUMBER in "$FIRST_BUILD_NUMBER" "$SECOND_BUILD_NUMBER"; do
+  for BUILD_NUMBER in "${BUILD_NUMBERS[@]}"; do
     DERIVED_DATA="$WORK_DIR/device-$BUILD_NUMBER"
     xcodebuild build \
       -project "$PROJECT" -scheme "$SCHEME" -configuration Release \
@@ -128,7 +140,7 @@ import zipfile
 output = Path(sys.argv[1])
 builds = []
 checksums = []
-for number in sys.argv[2:4]:
+for number in filter(None, sys.argv[2:4]):
     filename = f"UPCPocket-build-{number}-unsigned-arm64.ipa"
     path = output / filename
     with zipfile.ZipFile(path) as archive:
@@ -161,10 +173,9 @@ print(json.dumps(builds, indent=2))
 summary = os.environ.get("GITHUB_STEP_SUMMARY")
 if summary:
     with open(summary, "a") as report:
-        report.write("### Two unsigned device builds\n\n")
-        report.write("Install build A first, change the saved setting, then re-sign and install build B with the same Apple account.\n\n")
-        for label, build in zip(("A", "B"), builds):
-            report.write(f"- {label}: `{build['file']}`; bundle `{build['bundle_identifier']}`; SHA-256 `{build['sha256']}`\n")
+        report.write("### Unsigned iPhone builds\n\n")
+        for build in builds:
+            report.write(f"- `{build['file']}` (`{build['bundle_identifier']}`) SHA-256 `{build['sha256']}`\n")
         report.write("\nSimulator results and packaging checks do not confirm installation or data retention on a real device.\n")
 PY
 fi

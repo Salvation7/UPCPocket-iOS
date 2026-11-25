@@ -4,12 +4,12 @@ on:
   workflow_dispatch:
     inputs:
       first_build_number:
-        description: "First IPA build number (A)"
+        description: "IPA build number"
         required: true
-        default: "1"
+        default: "11"
         type: string
       second_build_number:
-        description: "Second IPA build number (B); leave blank for A + 1"
+        description: "Optional second IPA for an overwrite test"
         required: false
         default: ""
         type: string
@@ -40,7 +40,7 @@ jobs:
       - name: Build and test on the simulator
         run: bash scripts/build-ios.sh test
 
-      - name: Build two unsigned iPhone IPAs
+      - name: Package iPhone build
         run: bash scripts/build-ios.sh package
 
       - name: Upload unsigned IPAs and checksums
