@@ -63,6 +63,7 @@ if [[ "$MODE" == all || "$MODE" == test ]]; then
   xcrun swiftc "$ROOT_DIR/UPCPocket/CampusSpacesProtocol.swift" \
     "$ROOT_DIR/scripts/check_spaces.swift" -o "$WORK_DIR/check-spaces"
   "$WORK_DIR/check-spaces" | tee "$DIAGNOSTICS_DIR/spaces-check.log"
+  node "$ROOT_DIR/scripts/check_school_services.mjs" | tee "$DIAGNOSTICS_DIR/school-services-check.log"
   # Xcode validates this exact device/runtime rather than silently picking another OS.
   RESULT_BUNDLE="$DIAGNOSTICS_DIR/SimulatorTests-$(date -u +%Y%m%dT%H%M%SZ)-$$.xcresult"
   xcodebuild -project "$PROJECT" -scheme "$SCHEME" -showdestinations 2>&1 \

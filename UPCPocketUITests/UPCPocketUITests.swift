@@ -185,6 +185,32 @@ final class UPCPocketUITests: XCTestCase {
     }
 
     @MainActor
+    func testClassroomAndLibraryHaveInAppControls() {
+        let app = XCUIApplication()
+        app.launch()
+        let classrooms = app.buttons["home-service-classrooms"].firstMatch
+        XCTAssertTrue(reveal(classrooms, in: app))
+        classrooms.tap()
+        XCTAssertTrue(app.navigationBars["空闲教室"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["上午"].firstMatch.exists)
+        let period = app.buttons["第 3 节"].firstMatch
+        XCTAssertTrue(reveal(period, in: app))
+        period.tap()
+        XCTAssertTrue(period.isSelected)
+        let query = app.buttons["查询空闲教室"].firstMatch
+        XCTAssertTrue(reveal(query, in: app))
+        app.terminate()
+        app.launch()
+        let library = app.buttons["home-service-library"].firstMatch
+        XCTAssertTrue(reveal(library, in: app))
+        library.tap()
+        XCTAssertTrue(app.navigationBars["图书馆"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["座位图与按时段找座"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["古镇口东区座位"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["求是座位"].firstMatch.exists)
+    }
+
+    @MainActor
     func testTasksAndFocusSurviveColdStart() throws {
         let app = XCUIApplication()
         app.launch()
@@ -217,7 +243,12 @@ final class UPCPocketUITests: XCTestCase {
 
     @MainActor
     private func openSelfTest(in app: XCUIApplication) -> Bool {
-        tapNavigation(app.buttons["home-settings"].firstMatch)
+        guard tapNavigation(app.buttons["home-settings"].firstMatch) else { return false }
+        guard reveal(app.switches["update-check-toggle"].firstMatch, in: app) else {
+            XCTFail("The persisted update check could not be reached in Settings")
+            return false
+        }
+        return true
     }
 
     @MainActor
