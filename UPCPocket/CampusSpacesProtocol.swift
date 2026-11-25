@@ -119,7 +119,7 @@ struct LibraryReservationRecord: Identifiable {
            !["1", "true"].contains(success) { throw CampusSpaceError.unavailable }
         guard let data = root["data"] else { throw CampusSpaceError.invalidResponse }
         if !history, data is NSNull { return [] }
-        let value = history ? (data as? [String: Any])?["reservations"] : data
+        let value: Any? = history ? (data as? [String: Any])?["reservations"] : data
         guard let rows = value as? [[String: Any]], rows.count <= 500 else { throw CampusSpaceError.invalidResponse }
         var seen = Set<String>()
         return try rows.map { row in

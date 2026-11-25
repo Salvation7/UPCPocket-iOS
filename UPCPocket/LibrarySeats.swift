@@ -696,40 +696,50 @@ private struct RoomSeatMap: View {
         let bounds = seats.reduce(CGRect.null) { $0.union($1.frame) }
         if bounds.width > 0, bounds.height > 0, !bounds.isNull {
             GeometryReader { proxy in
-                let scale = min((proxy.size.width - 12) / bounds.width, (proxy.size.height - 12) / bounds.height)
-                let offset = CGPoint(x: (proxy.size.width - bounds.width * scale) / 2 - bounds.minX * scale,
-                                     y: (proxy.size.height - bounds.height * scale) / 2 - bounds.minY * scale)
-                Canvas { context, _ in
-                    for seat in seats where !hidden.contains(seat.id) {
-                        var local = context
-                        local.translateBy(x: offset.x + seat.frame.midX * scale, y: offset.y + seat.frame.midY * scale)
-                        local.rotate(by: .degrees(seat.rotation))
-                        let width = seat.frame.width * scale
-                        let height = seat.frame.height * scale
-                        let rect = CGRect(x: -width / 2, y: -height / 2, width: width, height: height)
-                        local.fill(Path(roundedRect: rect, cornerRadius: min(width, height) * 0.14),
-                                   with: .color(blocked.contains(seat.id) ? .gray : .green))
-                        if width >= 22, height >= 13 {
-                            local.draw(Text(verbatim: seat.id).font(.system(size: min(12, height * 0.55))).foregroundColor(.black), at: .zero)
-                        }
-                    }
-                }
-                .contentShape(Rectangle())
-                .onTapGesture { point in
-                    guard scale > 0 else { return }
-                    let x = (point.x - offset.x) / scale
-                    let y = (point.y - offset.y) / scale
-                    if let seat = seats.last(where: { seat in
-                        guard !hidden.contains(seat.id) else { return false }
-                        let dx = x - seat.frame.midX
-                        let dy = y - seat.frame.midY
-                        let radians = seat.rotation * .pi / 180
-                        return abs(dx * cos(radians) + dy * sin(radians)) <= seat.frame.width / 2 &&
-                            abs(dy * cos(radians) - dx * sin(radians)) <= seat.frame.height / 2
-                    }), !blocked.contains(seat.id) { choose(seat.id) }
-                }
-                .accessibilityLabel("座位分布图，可切换到列表逐座选择")
+                chart(size: proxy.size, bounds: bounds)
             }.frame(height: 290)
         }
+    }
+
+    private func chart(size: CGSize, bounds: CGRect) -> some View {
+        let scale = max(0, min((size.width - 12) / bounds.width, (size.height - 12) / bounds.height))
+        let offset = CGPoint(x: (size.width - bounds.width * scale) / 2 - bounds.minX * scale,
+                             y: (size.height - bounds.height * scale) / 2 - bounds.minY * scale)
+        return Canvas { context, _ in
+            for seat in seats where !hidden.contains(seat.id) {
+                draw(seat, context: context, scale: scale, offset: offset)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(coordinateSpace: .local) { point in
+            guard scale > 0 else { return }
+            let local = CGPoint(x: (point.x - offset.x) / scale, y: (point.y - offset.y) / scale)
+            if let seat = seats.last(where: { !hidden.contains($0.id) && contains($0, point: local) }),
+               !blocked.contains(seat.id) { choose(seat.id) }
+        }
+        .accessibilityLabel("座位分布图，可切换到列表逐座选择")
+    }
+
+    private func draw(_ seat: SeatPosition, context: GraphicsContext, scale: CGFloat, offset: CGPoint) {
+        var canvas = context
+        canvas.translateBy(x: offset.x + seat.frame.midX * scale, y: offset.y + seat.frame.midY * scale)
+        canvas.rotate(by: .degrees(seat.rotation))
+        let width = seat.frame.width * scale
+        let height = seat.frame.height * scale
+        let rect = CGRect(x: -width / 2, y: -height / 2, width: width, height: height)
+        let color: Color = blocked.contains(seat.id) ? .gray : .green
+        canvas.fill(Path(roundedRect: rect, cornerRadius: min(width, height) * 0.14), with: .color(color))
+        if width >= 22, height >= 13 {
+            let text = Text(verbatim: seat.id).font(.system(size: min(12, height * 0.55)))
+            canvas.draw(text, at: CGPoint.zero)
+        }
+    }
+
+    private func contains(_ seat: SeatPosition, point: CGPoint) -> Bool {
+        let dx = Double(point.x - seat.frame.midX)
+        let dy = Double(point.y - seat.frame.midY)
+        let angle = seat.rotation * Double.pi / 180
+        return abs(dx * cos(angle) + dy * sin(angle)) <= Double(seat.frame.width) / 2 &&
+            abs(dy * cos(angle) - dx * sin(angle)) <= Double(seat.frame.height) / 2
     }
 }

@@ -35,6 +35,18 @@ struct CheckFocus {
         precondition(paused.interval?.end == hoursLater.addingTimeInterval(1320))
         paused.recordEnd(at: hoursLater.addingTimeInterval(15), completed: false)
         precondition(paused.records.count == 1 && paused.records[0].seconds == 195)
+        var extended = PocketFocusState()
+        extended.selectedTag = "阅读"
+        extended.customMinutes = ["study": 2]
+        precondition(extended.start(at: start))
+        extended.interval?.remaining += 300
+        extended.interval?.extra = 300
+        var later = try reload(extended)
+        precondition(later.length == 420)
+        precondition(later.catchUp(at: start.addingTimeInterval(420)))
+        precondition(later.records.first?.seconds == 420 && later.records.first?.tag == "阅读")
+        let before = FocusStatistics.calendar.date(from: DateComponents(year: 2026, month: 10, day: 4, hour: 3))!
+        precondition(FocusStatistics.day(before) != FocusStatistics.day(before.addingTimeInterval(3600)))
         print("Focus timer passed relaunch, catch-up and pause/resume checks.")
     }
 

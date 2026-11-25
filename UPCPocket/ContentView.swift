@@ -3,6 +3,8 @@ import UIKit
 
 struct ContentView: View {
     @AppStorage("services.learning-platforms.pinned") private var learningPlatformsPinned = false
+    @AppStorage("appearance.style") private var style = "轻量玻璃"
+    @AppStorage("appearance.palette") private var palette = "蓝"
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var tab: PocketTab = .home
     @State private var routes: [PocketWidgetKind] = []
@@ -28,7 +30,7 @@ struct ContentView: View {
                     }
                 }
         }
-        .tint(CampusColors.accent)
+        .tint(CampusColors.palette(palette))
         .preferredColorScheme(mode == "深色" ? .dark : mode == "浅色" ? .light : nil)
         .onReceive(timetable.$cache) { PocketWidgetBridge.publishTimetable($0) }
         .onOpenURL { url in
@@ -96,7 +98,7 @@ struct ContentView: View {
 
     @ViewBuilder
     private func dockSurface(for content: some View) -> some View {
-        if reduceTransparency {
+        if reduceTransparency || style == "实色" {
             content
                 .background(CampusColors.card, in: Capsule())
                 .overlay { Capsule().strokeBorder(CampusColors.border, lineWidth: 1) }
@@ -347,6 +349,8 @@ private struct PocketSettings: View {
     @ObservedObject var timetable: SchoolTimetableStore
     @AppStorage("pocket.preferredCampus") private var preferred = "唐岛湾"
     @AppStorage("pocket.todoPlacement") private var placement = "课表"
+    @AppStorage("appearance.style") private var style = "轻量玻璃"
+    @AppStorage("appearance.palette") private var palette = "蓝"
     @AppStorage("appearance.mode") private var mode = "跟随系统"
     @AppStorage("step1.overlay-install-check") private var updateCheckEnabled = false
 
@@ -367,7 +371,13 @@ private struct PocketSettings: View {
                 }
             }
             Section("外观") {
-                Picker("配色", selection: $mode) {
+                Picker("界面风格", selection: $style) {
+                    ForEach(["轻量玻璃", "实色"], id: \.self) { Text($0).tag($0) }
+                }
+                Picker("配色", selection: $palette) {
+                    ForEach(CampusColors.presets, id: \.self) { Text($0).tag($0) }
+                }
+                Picker("深浅色", selection: $mode) {
                     ForEach(["跟随系统","浅色","深色"], id: \.self) { Text($0).tag($0) }
                 }
             }
@@ -416,7 +426,19 @@ enum CampusColors {
     static let border = adaptive(0xD6D7DF, 0x34353D)
     static let text = adaptive(0x191A20, 0xE5E3EC)
     static let muted = adaptive(0x4A4B56, 0xC6C5D0)
-    static let accent = adaptive(0x43598E, 0xBACBFF)
+    static let presets = ["蓝", "紫", "青", "绿", "琥珀", "玫红", "石墨"]
+    static func palette(_ name: String) -> Color {
+        switch name {
+        case "紫": return adaptive(0x69518E, 0xD3B8FF)
+        case "青": return adaptive(0x006B72, 0x83D4D8)
+        case "绿": return adaptive(0x326B3E, 0x9BD7A3)
+        case "琥珀": return adaptive(0x805600, 0xF4BD62)
+        case "玫红": return adaptive(0x974469, 0xFEB1D0)
+        case "石墨": return adaptive(0x49505B, 0xC4C6D2)
+        default: return adaptive(0x43598E, 0xBACBFF)
+        }
+    }
+    static var accent: Color { palette(UserDefaults.standard.string(forKey: "appearance.palette") ?? "蓝") }
     static let badge = adaptive(0xDCE2F9, 0x3F465A)
     static let search = adaptive(0xE8E7EF, 0x292B34)
 

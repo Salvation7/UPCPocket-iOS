@@ -56,7 +56,7 @@ struct SchoolCardView: View {
                     } label: { Label("打开校方校园卡页面", systemImage: "globe") }
                 }
             Section {
-                Link(destination: SchoolCardProtocol.guide) {
+                CampusBrowserLink(url: SchoolCardProtocol.guide) {
                     Label("校园卡使用指南与常见问题", systemImage: "questionmark.circle")
                 }
             }
@@ -386,7 +386,7 @@ private struct CardWebView: UIViewRepresentable {
             return true;
             """
             let value = String(SchoolCardProtocol.money(amount).dropFirst())
-            let result = try? await view.callAsyncJavaScript(script, arguments: ["value": value], in: nil, in: .defaultClient)
+            let result = try? await view.callAsyncJavaScript(script, arguments: ["value": value], in: nil, contentWorld: .defaultClient)
             if !ended {
                 parent.notice = result as? Bool == true ? "金额已填入，请核对后在校方页面确认。" : "请在校方充值页面手动选择或输入已选金额。"
             }
@@ -411,7 +411,7 @@ private struct CardWebView: UIViewRepresentable {
                         || sessionStorage.getItem('access_token') || localStorage.getItem('access_token');
                 })()
                 """
-                let result = try? await view.evaluateJavaScript(script, in: nil, in: .defaultClient)
+                let result = try? await view.evaluateJavaScript(script, in: nil, contentWorld: .defaultClient)
                 if !ended, view.url == url, let value = result as? String, let token = SchoolCardProtocol.token(value) {
                     ended = true
                     parent.onToken(token)
