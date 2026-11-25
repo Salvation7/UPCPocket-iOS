@@ -26,7 +26,7 @@ struct SchoolCardTotals {
 }
 
 enum SchoolCardError: LocalizedError {
-    case login, account, format, connection, pagination, blockedCard, amount
+    case login, account, format, connection, pagination, blockedCard, amount, pending, storage
 
     var errorDescription: String? {
         switch self {
@@ -37,6 +37,8 @@ enum SchoolCardError: LocalizedError {
         case .pagination: return "流水分页发生变化，请刷新后重试。"
         case .blockedCard: return "该校园卡已挂失或冻结，无法充值。"
         case .amount: return "充值金额不符合学校当前规则。"
+        case .pending: return "本次充值仍待核对，请先查看校方订单和微信账单。"
+        case .storage: return "无法读取或保存本次充值记录，请解锁设备后重试。"
         }
     }
 }
@@ -44,6 +46,7 @@ enum SchoolCardError: LocalizedError {
 enum SchoolCardProtocol {
     static let host = "mb-xyk.upc.edu.cn"
     static let entry = URL(string: "https://mb-xyk.upc.edu.cn/berserker-auth/cas/redirect/wislearn?targetUrl=https%3A%2F%2Fmb-xyk.upc.edu.cn%2Fplat%2F%3Fname%3DloginTransit")!
+    static let rechargePage = URL(string: "https://mb-xyk.upc.edu.cn/campus-card/?name=cardRecharge")!
     static let guide = URL(string: "https://nic.upc.edu.cn/7489/list.htm")!
     static let pageSize = 50
     static let byteLimit = 2 * 1024 * 1024
@@ -128,8 +131,8 @@ enum SchoolCardProtocol {
         func visit(_ object: [String: Any], depth: Int) throws {
             for (key, value) in object {
                 if ["sno", "username", "userName", "studentId", "studentNo"].contains(key) {
-                    guard let id = text(value), (1...32).contains(id.utf8.count),
-                          id.utf8.allSatisfy({ (48...57).contains($0) }) else { throw SchoolCardError.account }
+                    guard let id = text(value), id.range(of: #"\A(?:[0-9]{8,16}|[SZM][0-9]{8}|TS[0-9]{9}|BY[0-9]{10})\z"#,
+                                                         options: .regularExpression) != nil else { throw SchoolCardError.account }
                     ids.insert(id)
                 } else if depth < 3, let nested = value as? [String: Any] { try visit(nested, depth: depth + 1) }
             }
@@ -314,6 +317,7 @@ enum SchoolCardProtocol {
 
     static func orderID(_ url: URL) -> String? {
         guard secureHost(url) == host, let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.fragment == nil,
               ["/payment/", "/payment", "/payment/index", "/payment/result"].contains(parts.percentEncodedPath) else { return nil }
         let values = (parts.queryItems ?? []).filter { $0.name == "orderid" }
         guard values.count == 1, let id = values[0].value, (8...40).contains(id.count),
@@ -321,17 +325,71 @@ enum SchoolCardProtocol {
         return id
     }
 
-    static func orderStatus(_ data: Data, order: String) throws -> String {
+    static func securePaymentCallback(_ url: URL) -> URL? {
+        if orderID(url) != nil { return url }
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme == "http", parts.host?.lowercased() == host, parts.user == nil, parts.password == nil,
+              parts.port == nil || parts.port == 80 else { return nil }
+        parts.scheme = "https"
+        parts.port = nil
+        guard let upgraded = parts.url, orderID(upgraded) != nil else { return nil }
+        return upgraded
+    }
+
+    static func tenpay(_ url: URL) -> Bool {
+        secureHost(url) == "wx.tenpay.com" && url.fragment == nil &&
+            URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath == "/cgi-bin/mmpayweb-bin/checkmweb"
+    }
+
+    static func cashierOrder(_ url: URL) -> URL? {
+        guard tenpay(url), let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return nil }
+        for key in ["prepay_id", "sign", "package", "redirect_url"] {
+            let values = items.filter { $0.name == key }
+            guard values.count == 1, let value = values.first?.value, (1...8192).contains(value.utf8.count) else { return nil }
+        }
+        guard let value = items.first(where: { $0.name == "redirect_url" })?.value,
+              let url = URL(string: value) else { return nil }
+        return securePaymentCallback(url)
+    }
+
+    static func wechatPayment(_ url: URL) -> Bool {
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return false }
+        return url.absoluteString.utf8.count <= 16384 && parts.scheme == "weixin" && parts.host == "wap" &&
+            parts.percentEncodedPath == "/pay" && parts.user == nil && parts.password == nil && parts.port == nil &&
+            parts.fragment == nil && parts.percentEncodedQuery?.isEmpty == false
+    }
+
+    struct PendingRecharge: Codable, Equatable {
+        let attempt: UUID
+        let amount: Int64
+        let started: Date
+        var order: String?
+    }
+
+    enum OrderStatus {
+        case succeeded, failed, expired, unknown
+
+        var message: String {
+            switch self {
+            case .succeeded: return "校方已确认本笔订单支付成功。"
+            case .failed: return "校方记录本笔订单支付失败。"
+            case .expired: return "校方记录本笔订单已超时。"
+            case .unknown: return "校方尚未确认本笔订单的支付结果。"
+            }
+        }
+    }
+
+    static func orderStatus(_ data: Data, order: String) throws -> OrderStatus {
         guard data.count <= byteLimit, let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { throw SchoolCardError.format }
         let code = try integer(root["code"])
         if code == 401 || code == 403 { throw SchoolCardError.login }
         guard code == 200, let list = root["orderList"] as? [[String: Any]], list.count == 1,
               let match = list.first, text(match["orderid"]) == order else { throw SchoolCardError.account }
         switch text(match["status"]) {
-        case "1": return "校方已确认本笔订单支付成功。"
-        case "0": return "校方记录本笔订单支付失败。"
-        case "2": return "校方记录本笔订单已超时。"
-        default: return "校方尚未确认本笔订单的支付结果。"
+        case "1": return .succeeded
+        case "0": return .failed
+        case "2": return .expired
+        default: return .unknown
         }
     }
 }

@@ -51,17 +51,23 @@ final class CampusReadSession: ObservableObject {
         loggedIn = false
         generation = UUID()
     }
-    func use(_ values: [HTTPCookie]) -> Bool {
+    func signIn(with values: [HTTPCookie], store: WKWebsiteDataStore,
+                verify: @MainActor (CampusReadSession) async throws -> Void) async throws {
+        let initial = generation
         let usable = values.filter { cookie in
             let domain = cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
             return (host == domain || (domain == "upc.edu.cn" && cookie.domain.hasPrefix("."))) &&
                 (cookie.expiresDate ?? .distantFuture) > Date()
         }
-        guard !usable.isEmpty else { return false }
+        guard !usable.isEmpty else { throw CampusOnlineFailure.login }
+        let candidate = CampusReadSession(host: host)
+        candidate.cookies = usable
+        try await verify(candidate)
+        try Task.checkCancellation()
+        guard initial == generation, store === CampusIdentity.website else { throw CampusOnlineFailure.login }
         cookies = usable
         loggedIn = true
         generation = UUID()
-        return true
     }
     func read(_ path: String, query: [URLQueryItem] = []) async throws -> Data {
         var destination = URLComponents()
@@ -80,6 +86,7 @@ final class CampusReadSession: ObservableObject {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         configuration.httpCookieStorage = nil
+        configuration.urlCredentialStorage = nil
         let client = URLSession(configuration: configuration, delegate: NoCampusRedirect(), delegateQueue: nil)
         defer { client.invalidateAndCancel() }
         let (stream, response) = try await client.bytes(for: request)
@@ -101,10 +108,12 @@ final class CampusReadSession: ObservableObject {
 struct CampusServiceSignIn: View {
     @ObservedObject var session: CampusReadSession
     let entry: URL
+    let verify: @MainActor (CampusReadSession) async throws -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var store = CampusIdentity.website
     @State private var currentHost = ""
     @State private var message: String?
+    @State private var attempt: UUID?
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
@@ -116,13 +125,23 @@ struct CampusServiceSignIn: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成登录") {
-                        store.httpCookieStore.getAllCookies { values in
-                            if currentHost == session.host, session.use(values) { dismiss() }
-                            else { message = "请先在学校页面完成登录，返回业务页面后再点完成。" }
-                        }
-                    }.disabled(currentHost != session.host)
+                    Button(attempt == nil ? "完成登录" : "正在验证") { attempt = UUID() }
+                        .disabled(currentHost != session.host || attempt != nil)
                 }
+            }
+        }
+        .task(id: attempt) {
+            guard attempt != nil else { return }
+            defer { if !Task.isCancelled { attempt = nil } }
+            let values: [HTTPCookie] = await withCheckedContinuation { continuation in
+                store.httpCookieStore.getAllCookies { continuation.resume(returning: $0) }
+            }
+            do {
+                guard currentHost == session.host else { throw CampusOnlineFailure.login }
+                try await session.signIn(with: values, store: store, verify: verify)
+                dismiss()
+            } catch {
+                if !Task.isCancelled { message = error.localizedDescription }
             }
         }
     }

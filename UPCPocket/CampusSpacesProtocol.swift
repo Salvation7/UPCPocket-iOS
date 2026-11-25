@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 enum CampusSpaceError: LocalizedError {
     case invalidResponse, loginRequired, unavailable, rateLimited

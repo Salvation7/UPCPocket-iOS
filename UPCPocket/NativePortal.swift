@@ -101,6 +101,16 @@ struct NativePortalView: View {
         .task(id: selection) { await load() }
         .sheet(isPresented: $signIn) {
             CampusServiceSignIn(session: session, entry: URL(string: "https://service.upc.edu.cn/site/login/cas-login")!)
+            { candidate in
+                let data = try await candidate.read("/site/my-task/todo", query: [
+                    .init(name: "p", value: "1"), .init(name: "page_size", value: "1"), .init(name: "status", value: "1")
+                ])
+                let body = try PortalData.payload(data)
+                let rows = try PortalData.list(body, panel: .todos)
+                guard let count = Int(PortalData.string(body["total"])), count >= rows.count, rows.count <= 1 else {
+                    throw CampusOnlineFailure.changed
+                }
+            }
         }
         .sheet(item: $selected) { row in NavigationStack { PortalGuide(session: session, item: row) } }
     }
@@ -126,7 +136,10 @@ struct NativePortalView: View {
             rows = parsed
             total = Int(PortalData.string(body["total"])) ?? parsed.count
         } catch {
-            if !Task.isCancelled && key == selection { self.error = error.localizedDescription }
+            if !Task.isCancelled && key == selection {
+                if case CampusOnlineFailure.login = error, session.loggedIn { session.end() }
+                self.error = error.localizedDescription
+            }
         }
     }
 }
