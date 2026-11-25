@@ -49,6 +49,17 @@ private final class SeatPageSession: NSObject, ObservableObject, WKNavigationDel
         web.load(URLRequest(url: url))
     }
 
+    func verifyIdentity(branch: SeatBranch) async throws {
+        let script = """
+        if (location.origin !== 'https://office.chaoxing.com' || location.pathname !== indexPath) return false;
+        const info = typeof userLoginInfo === 'undefined' ? null : userLoginInfo;
+        const sno = info?.userInfo?.sno;
+        return (typeof sno === 'string' || typeof sno === 'number') && String(sno).trim().length > 0;
+        """
+        let value = try await web.callAsyncJavaScript(script, arguments: ["indexPath": branch.indexURL.path], in: nil, contentWorld: .page)
+        guard value as? Bool == true else { throw CampusSpaceError.loginRequired }
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         if navigationAction.targetFrame?.isMainFrame == false { decisionHandler(.allow); return }
@@ -192,11 +203,172 @@ struct NativeLibrarySeatsView: View {
     }
     private var tangdaowan: some View {
         Section("唐岛湾校区") {
+            NavigationLink { TangdaowanRecordsView() } label: {
+                Label("我的预约", systemImage: "calendar")
+            }
             CampusBrowserLink(url: URL(string: "https://libspace.upc.edu.cn/libseat/")!) {
                 Label("馆方选座与我的预约", systemImage: "person.text.rectangle")
             }
         }
     }
+}
+
+private struct TangdaowanRecordsView: View {
+    @State private var current: [LibraryReservationRecord]?
+    @State private var history: [LibraryReservationRecord]?
+    @State private var historyPage = 1
+    @State private var open = false
+    @State private var error: String?
+
+    var body: some View {
+        List {
+            Section {
+                Button("从馆方页面读取") {
+                    current = nil; history = nil; error = nil; open = true
+                }
+            } footer: {
+                Text("在馆方页面登录并打开当前预约或历史预约。返回后可查看刚加载的记录。")
+            }
+            if let current { section("当前预约", rows: current) }
+            if let history { section("历史预约 · 第 \(historyPage) 页", rows: history) }
+            if let error { Text(error).foregroundStyle(.secondary) }
+        }
+        .navigationTitle("唐岛湾预约记录")
+        .sheet(isPresented: $open) {
+            NavigationStack {
+                LibraryRecordsPage { page, root in
+                    do {
+                        let rows = try LibraryReservationRecord.parse(root, history: page != nil)
+                        if let page { history = rows; historyPage = page } else { current = rows }
+                        error = nil
+                    } catch {
+                        self.error = error.localizedDescription
+                        if case CampusSpaceError.loginRequired = error { current = nil; history = nil }
+                        else if page == nil { current = nil } else { history = nil }
+                    }
+                } reset: { current = nil; history = nil }
+                .navigationTitle("馆方预约记录").navigationBarTitleDisplayMode(.inline)
+                .toolbar { Button("返回记录") { open = false } }
+            }
+        }
+    }
+
+    private func section(_ title: String, rows: [LibraryReservationRecord]) -> some View {
+        Section(title) {
+            if rows.isEmpty { Text("暂无记录") }
+            ForEach(rows) { row in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(row.location)
+                    Text([row.day, row.begin + "–" + row.end, row.status].compactMap { $0 }.joined(separator: " · "))
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+}
+
+private struct LibraryRecordsPage: UIViewRepresentable {
+    let receive: (Int?, [String: Any]) -> Void
+    let reset: () -> Void
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = CampusIdentity.website
+        let controller = config.userContentController
+        controller.add(context.coordinator, name: "libraryRecords")
+        controller.addUserScript(WKUserScript(source: Self.recordObserver, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        let web = WKWebView(frame: .zero, configuration: config)
+        web.navigationDelegate = context.coordinator
+        web.allowsBackForwardNavigationGestures = true
+        web.load(URLRequest(url: URL(string: "https://libspace.upc.edu.cn/libseat/")!))
+        return web
+    }
+    func updateUIView(_ web: WKWebView, context: Context) {}
+    static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
+        web.configuration.userContentController.removeScriptMessageHandler(forName: "libraryRecords")
+        web.stopLoading()
+        web.navigationDelegate = nil
+    }
+    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+        let owner: LibraryRecordsPage
+        init(_ owner: LibraryRecordsPage) { self.owner = owner }
+        func webView(_ web: WKWebView, decidePolicyFor action: WKNavigationAction,
+                     decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
+            guard let url = action.request.url, url.scheme == "https", url.user == nil, url.password == nil,
+                  url.port == nil || url.port == 443, ["libspace.upc.edu.cn","cas.upc.edu.cn","i.upc.edu.cn"].contains(url.host ?? "") else {
+                decisionHandler(.cancel); return
+            }
+            if action.targetFrame?.isMainFrame == true && (url.host != "libspace.upc.edu.cn" || url.path.contains("/login")) { owner.reset() }
+            decisionHandler(.allow)
+        }
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            let origin = message.frameInfo.securityOrigin
+            guard message.frameInfo.isMainFrame, origin.protocol == "https", origin.host == "libspace.upc.edu.cn",
+                  message.webView?.url?.host == origin.host,
+                  let body = message.body as? [String: Any], let kind = body["kind"] as? String,
+                  let root = body["root"] as? [String: Any] else { return }
+            if kind == "current" { owner.receive(nil, root) }
+            else if kind == "history", let page = body["page"] as? Int, (1...100_000).contains(page) { owner.receive(page, root) }
+        }
+    }
+    // Observe only records the official client already requested. Keep its session and requests inside WebKit.
+    private static let recordObserver = #"""
+    (() => {
+      const origin = "https://libspace.upc.edu.cn";
+      if (location.origin !== origin) return;
+      function recordPage(raw) {
+        try {
+          const u = new URL(raw,location.href);
+          if (u.origin !== origin) return null;
+          if (u.pathname === "/rest/v2/user/reservations") return {kind:"current"};
+          const history = /^\/rest\/v2\/history\/([1-9]\d{0,4})\/[1-9]\d{0,3}$/.exec(u.pathname);
+          return history ? {kind:"history",page:Number(history[1])} : null;
+        } catch { return null; }
+      }
+      function publish(page, raw, status) {
+        if (!page) return;
+        let root = {};
+        try {
+          if (status === 401 || status === 403) root = {code:12};
+          else if (status === 200) {
+            const obj = typeof raw === "string" ? JSON.parse(raw) : raw;
+            for (const k of ["code","status","success"]) if (["string","boolean","number"].includes(typeof obj[k])) root[k] = obj[k];
+            const rows = page.kind === "history" ? obj.data?.reservations : obj.data;
+            if (rows === null && page.kind === "current") root.data = null;
+            if (Array.isArray(rows) && rows.length <= 500) {
+              const list = rows.map(row => {
+                const record = {};
+                for (const k of ["id","date","onDate","begin","end","location","loc","stat","status"])
+                  if (row && ["number","string"].includes(typeof row[k]) && String(row[k]).length<=500) record[k] = row[k];
+                return record;
+              });
+              root.data = page.kind === "history" ? {reservations:list} : list;
+            }
+          }
+        } catch {}
+        window.webkit.messageHandlers.libraryRecords.postMessage({...page,root});
+      }
+      const xhrOpen = XMLHttpRequest.prototype.open;
+      XMLHttpRequest.prototype.open = function(method,url,...args) {
+        const page = method.toUpperCase() === "GET" ? recordPage(url) : null;
+        if (page) this.addEventListener("loadend", () => {
+          try { publish(page, this.response, this.status); } catch {}
+        }, {once:true});
+        return xhrOpen.call(this,method,url,...args);
+      };
+      const fetchPage = window.fetch;
+      window.fetch = function(input,opts) {
+        const page = (opts?.method || input?.method || "GET").toUpperCase() === "GET" ? recordPage(input?.url || input) : null;
+        const pending = fetchPage.call(this,input,opts);
+        if (page) pending.then(response => {
+          if (Number(response.headers.get("Content-Length"))>2097152) return publish(page,null,413);
+          response.clone().text().then(s=>publish(page,s.length<=2097152?s:null,response.status)).catch(()=>publish(page,null,0));
+        }, ()=>publish(page,null,0));
+        return pending;
+      };
+    })()
+    """#
 }
 
 private struct SeatBrowserSheet: View {
@@ -226,6 +398,7 @@ private struct NativeLibraryRoomsView: View {
     @State private var login = false
     @State private var records = false
     @State private var didSignIn = false
+    @State private var verifying = false
     @State private var rooms: [SeatRoom]?
     @State private var error: String?
     @State private var revision = UUID()
@@ -237,6 +410,7 @@ private struct NativeLibraryRoomsView: View {
                 DatePicker("预约日期", selection: $date, in: dateRange, displayedComponents: [.date])
                 Button(didSignIn ? "重新登录学校座位系统" : "登录学校座位系统") {
                     didSignIn = false
+                    verifying = false
                     rooms = nil
                     error = nil
                     loading = false
@@ -244,6 +418,7 @@ private struct NativeLibraryRoomsView: View {
                     session.open(branch.indexURL)
                     login = true
                 }
+                if verifying { ProgressView("正在验证登录") }
                 if didSignIn {
                     Button("刷新区域") { rooms = nil; revision = UUID() }.disabled(loading)
                 }
@@ -275,23 +450,28 @@ private struct NativeLibraryRoomsView: View {
         .environment(\.timeZone, CampusSpaceDate.zone)
         .onChange(of: date) { _, _ in rooms = nil; error = nil; revision = UUID() }
         .task(id: revision) {
-            guard didSignIn else { return }
+            guard didSignIn || verifying else { return }
             let id = revision
             loading = true
             error = nil
             defer { if id == revision { loading = false } }
             do {
+                if verifying { try await session.verifyIdentity(branch: branch) }
                 let items = try await SeatCatalog.rooms(session: session, branch: branch, date: date)
-                if !Task.isCancelled, id == revision { rooms = items }
+                if !Task.isCancelled, id == revision { verifying = false; didSignIn = true; rooms = items }
             } catch {
-                if !Task.isCancelled, id == revision { self.error = error.localizedDescription }
+                if !Task.isCancelled, id == revision {
+                    verifying = false
+                    if case CampusSpaceError.loginRequired = error { didSignIn = false }
+                    self.error = error.localizedDescription
+                }
             }
         }
         .sheet(isPresented: $login) {
             SeatBrowserSheet(session: session, title: "学校登录", closeTitle: "返回查询") {
                 login = false
                 rooms = nil
-                didSignIn = true
+                verifying = true
                 revision = UUID()
             }
         }

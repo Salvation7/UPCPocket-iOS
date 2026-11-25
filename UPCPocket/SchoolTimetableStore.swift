@@ -244,6 +244,21 @@ final class SchoolTimetableStore: ObservableObject {
         }
     }
 
+    func selectCurrentWeek() {
+        guard let index = cache?.index else { return }
+        let calendar = SchoolTimetableProtocol.calendar
+        let today = calendar.startOfDay(for: Date())
+        let current = index.terms.first { $0.id == index.current }
+        let candidates = [current].compactMap { $0 } + index.terms.filter { $0.id != index.current }
+        for term in candidates {
+            guard let days = calendar.dateComponents([.day], from: term.start, to: today).day,
+                  days >= 0, days < term.weeks * 7 else { continue }
+            select(term, week: days / 7 + 1)
+            return
+        }
+        if let current { select(current, week: index.initialWeek(for: current)) }
+    }
+
     func select(_ term: SchoolTerm, week: Int) {
         guard cache?.index.terms.contains(term) == true, (1...term.weeks).contains(week) else { return }
         job?.cancel()

@@ -46,7 +46,7 @@ struct SchoolTimetableView: View {
     @ObservedObject var store: SchoolTimetableStore
     @State private var detail: SchoolClassMeeting?
     @State private var confirmLogout = false
-    @State private var grid = false
+    @Binding var grid: Bool
 
     var body: some View {
         ScrollView {

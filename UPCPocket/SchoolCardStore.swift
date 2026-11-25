@@ -1,5 +1,50 @@
 import SwiftUI
 import WebKit
+import Security
+import CryptoKit
+
+private enum RechargeVault {
+    typealias Pending = SchoolCardProtocol.PendingRecharge
+
+    private static func query(_ owner: String) -> [String: Any] {
+        let key = Data(SHA256.hash(data: Data(owner.utf8))).base64EncodedString()
+        return [kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: "UPCPocket.card.checkout.v1", kSecAttrAccount as String: key]
+    }
+
+    static func read(_ owner: String) throws -> Pending? {
+        var request = query(owner)
+        request[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(request as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = result as? Data,
+              let value = try? JSONDecoder().decode(Pending.self, from: data),
+              value.amount > 0 else { throw SchoolCardError.storage }
+        return value
+    }
+
+    static func create(_ pending: Pending, owner: String) throws {
+        var request = query(owner)
+        request[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        request[kSecValueData as String] = try JSONEncoder().encode(pending)
+        let status = SecItemAdd(request as CFDictionary, nil)
+        if status == errSecDuplicateItem { throw SchoolCardError.pending }
+        guard status == errSecSuccess, try read(owner) == pending else { throw SchoolCardError.storage }
+    }
+
+    static func saveOrder(_ value: Pending, owner: String) throws {
+        guard let stored = try read(owner), stored.attempt == value.attempt, stored.order == nil else { throw SchoolCardError.pending }
+        let update = [kSecValueData as String: try JSONEncoder().encode(value)]
+        guard SecItemUpdate(query(owner) as CFDictionary, update as CFDictionary) == errSecSuccess,
+              try read(owner) == value else { throw SchoolCardError.storage }
+    }
+
+    static func remove(_ value: Pending, owner: String) throws {
+        guard try read(owner) == value else { throw SchoolCardError.pending }
+        guard SecItemDelete(query(owner) as CFDictionary) == errSecSuccess else { throw SchoolCardError.storage }
+    }
+}
 
 private final class CardRedirectBlocker: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
@@ -21,10 +66,8 @@ final class SchoolCardStore: ObservableObject {
     @Published private(set) var message: String?
     @Published private(set) var rechargeRules: SchoolCardProtocol.RechargeRules?
     @Published private(set) var orderMessage: String?
-    @Published private(set) var hasOrder = false
+    @Published private(set) var pending: SchoolCardProtocol.PendingRecharge?
     private(set) var websiteData = WKWebsiteDataStore.nonPersistent()
-    private(set) var checkoutID: UUID?
-    private var orderID: String?
     private var token: String?
     private var owner: String?
     private var month: Date?
@@ -49,6 +92,7 @@ final class SchoolCardStore: ObservableObject {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("h5", forHTTPHeaderField: "synAccessSource")
         request.setValue("bearer " + token, forHTTPHeaderField: "synjones-auth")
+        request.setValue("https://mb-xyk.upc.edu.cn/campus-card/", forHTTPHeaderField: "Referer")
         let (bytes, response) = try await session.bytes(for: request)
         defer { bytes.task.cancel() }
         guard let http = response as? HTTPURLResponse, http.url == url else { throw SchoolCardError.connection }
@@ -79,7 +123,7 @@ final class SchoolCardStore: ObservableObject {
                 try await self.loadPage(token: checked)
                 try await self.loadSummary(token: checked)
             } else if section == .recharge {
-                self.rechargeRules = try await self.loadRules(token: checked, owner: id)
+                try await self.loadRecharge(token: checked, owner: id)
             } else { try await self.loadBalance(token: checked, owner: id) }
         }
     }
@@ -153,38 +197,77 @@ final class SchoolCardStore: ObservableObject {
     func prepareRecharge() {
         guard let token, let owner else { return }
         rechargeRules = nil
-        run { self.rechargeRules = try await self.loadRules(token: token, owner: owner) }
+        run { try await self.loadRecharge(token: token, owner: owner) }
+    }
+
+    private func loadRecharge(token: String, owner: String) async throws {
+        pending = try RechargeVault.read(owner)
+        if let pending {
+            if let order = pending.order {
+                try await loadStatus(order: order, token: token, owner: owner)
+            } else {
+                orderMessage = "未取得校方订单号。请在校方订单和微信账单核对本次充值。"
+            }
+        } else {
+            rechargeRules = try await loadRules(token: token, owner: owner)
+        }
     }
 
     func checkout(amount: String, ready: @escaping @MainActor (Int64) -> Void) {
-        guard let token, let owner, !busy, rechargeRules?.amount(amount) != nil else { return }
+        guard let token, let owner, pending == nil, !busy, rechargeRules?.amount(amount) != nil else { return }
         run {
             let rules = try await self.loadRules(token: token, owner: owner)
             self.rechargeRules = rules
             guard let valid = rules.amount(amount) else { throw SchoolCardError.amount }
-            self.checkoutID = UUID()
-            self.orderID = nil
-            self.hasOrder = false
-            self.orderMessage = nil
+            let pending = SchoolCardProtocol.PendingRecharge(attempt: UUID(), amount: valid, started: Date(), order: nil)
+            try RechargeVault.create(pending, owner: owner)
+            self.pending = pending
+            self.orderMessage = "返回后可核对本次充值。"
             ready(valid)
         }
     }
 
-    func recordOrder(_ url: URL, checkout: UUID?) {
-        guard authenticated, let checkout, checkout == checkoutID, orderID == nil,
-              let order = SchoolCardProtocol.orderID(url) else { return }
-        orderID = order
-        hasOrder = true
-        orderMessage = "已获取校方订单，可查询本笔付款结果。"
+    func recordOrder(_ url: URL, checkout: UUID?) -> Bool {
+        guard authenticated, let owner, var value = pending, checkout == value.attempt,
+              let order = SchoolCardProtocol.orderID(url) else { return false }
+        if let existing = value.order { return existing == order }
+        do {
+            value.order = order
+            try RechargeVault.saveOrder(value, owner: owner)
+            pending = value
+            orderMessage = "已获取校方订单，可查询本笔付款结果。"
+            return true
+        } catch {
+            message = SchoolCardError.storage.localizedDescription
+            return false
+        }
     }
 
     func checkOrder() {
-        guard let token, let orderID, !busy else { return }
-        run {
-            let data = try await self.read(.order(orderID), token: token)
-            let result = try SchoolCardProtocol.orderStatus(data, order: orderID)
-            try Task.checkCancellation()
-            self.orderMessage = result
+        guard let token, let owner, let order = pending?.order, !busy else { return }
+        run { try await self.loadStatus(order: order, token: token, owner: owner) }
+    }
+
+    private func loadStatus(order: String, token: String, owner: String) async throws {
+        let data = try await read(.order(order), token: token)
+        let result = try SchoolCardProtocol.orderStatus(data, order: order)
+        try Task.checkCancellation()
+        guard pending?.order == order else { return }
+        orderMessage = result.message
+        if result == .succeeded {
+            try await loadBalance(token: token, owner: owner)
+        }
+    }
+
+    func clearAfterChecking() {
+        guard let owner, let pending, !busy else { return }
+        do {
+            try RechargeVault.remove(pending, owner: owner)
+            self.pending = nil
+            orderMessage = nil
+            prepareRecharge()
+        } catch {
+            message = SchoolCardError.storage.localizedDescription
         }
     }
 
@@ -214,9 +297,7 @@ final class SchoolCardStore: ObservableObject {
         authenticated = false
         if renewBrowser { websiteData = .nonPersistent() }
         rechargeRules = nil
-        orderID = nil
-        checkoutID = nil
-        hasOrder = false
+        pending = nil
         orderMessage = nil
         PocketWidgetBridge.publishBalance(totalCents: nil)
     }

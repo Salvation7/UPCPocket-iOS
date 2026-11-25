@@ -104,7 +104,8 @@
 /* Begin PBXGroup section */
 		A40000000000000000000001 = {
 			isa = PBXGroup;
-			children = (D23000000000000000000003 /* WidgetExtension */, 
+			children = (
+				D23000000000000000000003 /* WidgetExtension */,
 				A40000000000000000000002 /* UPCPocket */,
 				A40000000000000000000003 /* UPCPocketUITests */,
 				A40000000000000000000004 /* Products */,
@@ -113,7 +114,8 @@
 		};
 		A40000000000000000000002 /* UPCPocket */ = {
 			isa = PBXGroup;
-			children = (D23000000000000000000004 /* PocketWidgetBridge.swift */, 
+			children = (
+				D23000000000000000000004 /* PocketWidgetBridge.swift */,
 				A20000000000000000000001 /* UPCPocketApp.swift */,
 				A20000000000000000000002 /* ContentView.swift */,
 				A20000000000000000000006 /* LearningPlatformsView.swift */,
@@ -177,7 +179,8 @@
 				A50000000000000000000001 /* Sources */,
 				A30000000000000000000001 /* Frameworks */,
 				A50000000000000000000003 /* Resources */,
-			D2300000000000000000000C /* Embed App Extensions */, );
+				D2300000000000000000000C /* Embed App Extensions */,
+			);
 			buildRules = ();
 			dependencies = (D23000000000000000000010, );
 			name = UPCPocket;
@@ -252,7 +255,8 @@
 		A50000000000000000000001 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = (D23000000000000000000008 /* PocketWidgetBridge.swift in Sources */, 
+			files = (
+				D23000000000000000000008 /* PocketWidgetBridge.swift in Sources */,
 				A10000000000000000000001 /* UPCPocketApp.swift in Sources */,
 				A10000000000000000000002 /* ContentView.swift in Sources */,
 				A10000000000000000000004 /* LearningPlatformsView.swift in Sources */,

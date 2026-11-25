@@ -7,7 +7,26 @@ struct CheckCampusSpaces {
     static func main() throws {
         try classrooms()
         try library()
+        try reservationRecords()
         print("Offline classroom and library protocol checks passed.")
+    }
+
+    private static func reservationRecords() throws {
+        let row: Object = ["id": 3, "onDate":"2026-11-25", "begin":"09:00", "end":"10:00", "loc":"测试馆 01", "stat":"预约"]
+        let current = try LibraryReservationRecord.parse(["status":"success","data":[row]], history: false)
+        precondition(current.count == 1 && current[0].location == "测试馆 01" && current[0].begin == "09:00")
+        let none = try LibraryReservationRecord.parse(["status":"success","data":NSNull()], history: false)
+        precondition(none.isEmpty)
+        let past = try LibraryReservationRecord.parse(["code":0,"data":["reservations":[row]]], history:true)
+        precondition(past.first?.id == "3")
+        rejects { try LibraryReservationRecord.parse(["data":["count":0]], history: true) }
+        rejects { try LibraryReservationRecord.parse(["data":[row,row]], history: false) }
+        rejects { try LibraryReservationRecord.parse(["data":[["id":3]]], history: false) }
+        rejects { try LibraryReservationRecord.parse(["status":"success"], history: false) }
+        do {
+            _ = try LibraryReservationRecord.parse(["code":"12","data":NSNull()], history: false)
+            preconditionFailure("Expired seat session was reported as empty.")
+        } catch CampusSpaceError.loginRequired {}
     }
 
     private static func rejects<T>(_ block: () throws -> T) {

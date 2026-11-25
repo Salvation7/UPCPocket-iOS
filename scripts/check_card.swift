@@ -11,6 +11,74 @@ enum CardFixture {
         } catch {}
     }
 
+    static func checkRecharge() throws {
+        let front: [String: Any] = [
+            "code": 200,
+            "data": ["getFrontConfig": #"{"recharge":"123","rechargeMaxAmount":"70.99"}"#,
+                     "getEcardConfig": #"{"type":2}"#]
+        ]
+        let config = try SchoolCardProtocol.rechargeConfig(JSONSerialization.data(withJSONObject: front))
+        precondition(config.feeID == "123" && config.initialMaximum == 7000)
+        func rules(_ minimum: Any, _ maximum: Any, mode: String = "0", presets: String = "10,20,30") throws -> SchoolCardProtocol.RechargeRules {
+            let item: [String: Any] = ["flag": "0000000" + mode, "retain_money": minimum, "maxmoney": maximum, "layout": presets]
+            return try SchoolCardProtocol.rules(JSONSerialization.data(withJSONObject: ["feeitem": item]), config: config)
+        }
+        let defaults = try rules(NSNull(), NSNull())
+        let zeroNumber = try rules("", 0)
+        let zeroString = try rules(0, "0")
+        precondition(defaults.minimum == 1 && defaults.maximum == 7000 && zeroNumber.maximum == 7000 && zeroString.maximum == 999900)
+        let preset = try rules("10.0000", "50.500", mode: "1", presets: "5,10,10.0,20.50,100")
+        precondition(preset.minimum == 1000 && preset.presets == [1000, 2050] && preset.amount("20.50") == 2050 && preset.amount("20") == nil)
+        let integers = try rules(1, 60, mode: "2", presets: "1.50,20,30")
+        precondition(integers.amount("20") == 2000 && integers.amount("20.00") == 2000 && integers.amount("20.01") == nil)
+        for text in ["", "0", "01", "1.", ".1", "1.001", "1e1", "-1", "+1", "71", "１２"] { precondition(defaults.amount(text) == nil) }
+        for value: Any in [true, -1, "10.005", ["a"], "3e1"] { rejects { _ = try rules(value, 100) } }
+        rejects { _ = try rules(100, 10) }
+        rejects { _ = try rules(1, 20, mode: "1", presets: "30,40") }
+
+        let owner = "S12345678"
+        let own = try SchoolCardProtocol.owner(object(#"{"user":{"sno":"S12345678","username":"S12345678"}}"#))
+        precondition(own == owner)
+        let cards = object(#"{"card":[{"sno":"10000002","account":"11"},{"sno":"S12345678","account":"10","lostflag":false,"freezeflag":"0"}]}"#)
+        try SchoolCardProtocol.checkRechargeCard(cards, owner: owner)
+        rejects { try SchoolCardProtocol.checkRechargeCard(cards, owner: "10000001") }
+        rejects { try SchoolCardProtocol.checkRechargeCard(object(#"{"card":[{"sno":"S12345678","account":"10","lostflag":"0","freezeflag":true}]}"#), owner: owner) }
+
+        let id = "2026112500000001"
+        let base = "https://mb-xyk.upc.edu.cn"
+        let callback = URL(string: base + "/payment/?name=result&orderid=" + id)!
+        precondition(SchoolCardProtocol.orderID(callback) == id)
+        let upgrade = SchoolCardProtocol.securePaymentCallback(URL(string: "http://mb-xyk.upc.edu.cn/payment/?name=result&orderid=" + id)!)
+        precondition(upgrade == callback)
+        for link in [base + "/payment/?orderid=123", callback.absoluteString + "&orderid=" + id,
+                     base + "/plat/?orderid=" + id, "http://example.invalid/payment/?orderid=" + id] {
+            precondition(SchoolCardProtocol.securePaymentCallback(URL(string: link)!) == nil)
+        }
+        var cashier = URLComponents(string: "https://wx.tenpay.com/cgi-bin/mmpayweb-bin/checkmweb")!
+        cashier.queryItems = ["prepay_id", "sign", "package"].map { URLQueryItem(name: $0, value: "fixture") } +
+            [URLQueryItem(name: "redirect_url", value: callback.absoluteString)]
+        precondition(SchoolCardProtocol.cashierOrder(cashier.url!) == callback)
+        cashier.queryItems?.append(URLQueryItem(name: "redirect_url", value: callback.absoluteString))
+        precondition(SchoolCardProtocol.cashierOrder(cashier.url!) == nil)
+        precondition(SchoolCardProtocol.wechatPayment(URL(string: "weixin://wap/pay?fixture=yes")!))
+        for link in ["weixin://wap/other?a=b", "weixin://wap/pay", "weixin://other/pay?a=b", "weixin://wap/pay?a=b#f"] {
+            precondition(!SchoolCardProtocol.wechatPayment(URL(string: link)!))
+        }
+        let statuses: [(String, SchoolCardProtocol.OrderStatus)] = [("1", .succeeded), ("0", .failed), ("2", .expired), ("99", .unknown)]
+        func result(_ order: String, _ status: String) -> Data {
+            Data(#"{"code":200,"orderList":[{"orderid":"\#(order)","status":"\#(status)"}]}"#.utf8)
+        }
+        for (status, expected) in statuses {
+            let value = try SchoolCardProtocol.orderStatus(result(id, status), order: id)
+            precondition(value == expected)
+        }
+        rejects { _ = try SchoolCardProtocol.orderStatus(result("2026112500000002", "1"), order: id) }
+        rejects { _ = try SchoolCardProtocol.orderStatus(Data(#"{"code":403,"orderList":[]}"#.utf8), order: id) }
+        let pending = SchoolCardProtocol.PendingRecharge(attempt: UUID(), amount: 2000, started: Date(), order: id)
+        let restored = try JSONDecoder().decode(SchoolCardProtocol.PendingRecharge.self, from: JSONEncoder().encode(pending))
+        precondition(pending == restored)
+    }
+
     static func main() throws {
         let id = try SchoolCardProtocol.owner(object(#"{"user":{"sno":"10000001","username":"10000001"}}"#))
         precondition(id == "10000001")
@@ -60,6 +128,7 @@ enum CardFixture {
             "https://example.invalid/plat/?synjones-auth=x",
             "http://mb-xyk.upc.edu.cn/plat/?synjones-auth=x"
         ] { precondition(SchoolCardProtocol.resultToken(URL(string: link)!) == nil) }
-        print("Card fixtures passed (identity, balances, totals, pagination, month range and login scope)")
+        try checkRecharge()
+        print("Card fixtures passed (identity, balances, turnover, recharge rules, account checks, checkout URLs and order recovery)")
     }
 }

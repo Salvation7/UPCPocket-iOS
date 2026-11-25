@@ -135,6 +135,39 @@ final class UPCPocketUITests: XCTestCase {
         let phone = app.descendants(matching: .any)
             .matching(identifier: "directory-phone-053286983086").firstMatch
         XCTAssertTrue(reveal(phone, in: app))
+
+        let map = app.buttons["在校园地图查看"].firstMatch
+        guard reveal(map, in: app, swipingUp: false) else {
+            XCTFail("The admissions office has no campus map action")
+            return
+        }
+        map.tap()
+        let destination = app.buttons["campus-map-search"].firstMatch
+        XCTAssertTrue(destination.waitForExistence(timeout: 10))
+        XCTAssertTrue(destination.label.contains("行政楼"))
+        guard tapNavigation(app.buttons["campus-map-plan"].firstMatch) else { return }
+        XCTAssertTrue(app.buttons["开始导航"].firstMatch.waitForExistence(timeout: 12))
+    }
+
+    @MainActor
+    func testWidgetLinksOpenNativeDestinations() throws {
+        let app = XCUIApplication()
+        let destinations = [
+            ("tasks", app.navigationBars["待办"]),
+            ("today", app.staticTexts["today-courses"]),
+            ("balance", app.navigationBars["校园卡余额"]),
+            ("week", app.buttons["timetable-tab"]),
+            ("power", app.navigationBars["宿舍电费"])
+        ]
+        for (kind, destination) in destinations {
+            let url = try XCTUnwrap(URL(string: "upcpocket://widget/" + kind))
+            app.open(url)
+            if kind == "week" {
+                XCTAssertTrue(destination.waitForExistence(timeout: 8) && destination.isSelected)
+            } else {
+                XCTAssertTrue(destination.waitForExistence(timeout: 8), "Widget destination missing: \(kind)")
+            }
+        }
     }
 
     @MainActor

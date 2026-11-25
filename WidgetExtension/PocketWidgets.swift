@@ -133,8 +133,15 @@ private struct PocketWidgetView: View {
     }
 }
 
-private struct CampusWidget: Widget {
-    let kind: PocketWidgetKind
+private protocol WidgetDefinition { static var kind: PocketWidgetKind { get } }
+private enum TodayWidget: WidgetDefinition { static let kind = PocketWidgetKind.today }
+private enum WeekWidget: WidgetDefinition { static let kind = PocketWidgetKind.week }
+private enum TasksWidget: WidgetDefinition { static let kind = PocketWidgetKind.tasks }
+private enum PowerWidget: WidgetDefinition { static let kind = PocketWidgetKind.power }
+private enum BalanceWidget: WidgetDefinition { static let kind = PocketWidgetKind.balance }
+
+private struct CampusWidget<Definition: WidgetDefinition>: Widget {
+    private var kind: PocketWidgetKind { Definition.kind }
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: kind.identifier, provider: PocketWidgetProvider(kind: kind)) { entry in
             PocketWidgetView(entry: entry)
@@ -148,10 +155,10 @@ private struct CampusWidget: Widget {
 @main
 struct PocketWidgetCollection: WidgetBundle {
     var body: some Widget {
-        CampusWidget(kind: .today)
-        CampusWidget(kind: .week)
-        CampusWidget(kind: .tasks)
-        CampusWidget(kind: .power)
-        CampusWidget(kind: .balance)
+        CampusWidget<TodayWidget>()
+        CampusWidget<WeekWidget>()
+        CampusWidget<TasksWidget>()
+        CampusWidget<PowerWidget>()
+        CampusWidget<BalanceWidget>()
     }
 }

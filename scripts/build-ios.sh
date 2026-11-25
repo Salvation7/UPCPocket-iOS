@@ -104,7 +104,13 @@ if [[ "$MODE" == all || "$MODE" == package ]]; then
       "$DIAGNOSTICS_DIR/device-platform-$BUILD_NUMBER.txt" \
       || fail 'Executable is not built for iOS devices.'
 
-    # Fail if the project stops using CURRENT_PROJECT_VERSION in its Info.plist.
+    WIDGET_PATH="$APP_PATH/PlugIns/PocketWidgets.appex"
+    [[ -d "$WIDGET_PATH" && ! -e "$WIDGET_PATH/embedded.mobileprovision" ]] \
+      || fail 'Missing unprovisioned PocketWidgets extension.'
+    WIDGET_EXECUTABLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$WIDGET_PATH/Info.plist")"
+    [[ "$(xcrun lipo -archs "$WIDGET_PATH/$WIDGET_EXECUTABLE")" == arm64 ]] \
+      || fail 'Widget executable must contain only arm64.'
+
     python3 - "$APP_PATH/Info.plist" "$BUILD_NUMBER" "$BUNDLE_IDENTIFIER" <<'PY'
 import plistlib
 import sys
@@ -123,8 +129,25 @@ PY
 
     STAGE_DIR="$WORK_DIR/package-$BUILD_NUMBER"
     mkdir -p "$STAGE_DIR/Payload"
-    ditto "$APP_PATH" "$STAGE_DIR/Payload/UPCPocket.app"
-    IPA_NAME="UPCPocket-build-$BUILD_NUMBER-unsigned-arm64.ipa"
+    STAGED_APP="$STAGE_DIR/Payload/UPCPocket.app"
+    ditto "$APP_PATH" "$STAGED_APP"
+    ENTITLEMENTS="$ROOT_DIR/WidgetExtension/PocketWidgets.entitlements"
+    # AltServer reads each executable's signature to request its shared App Group.
+    for bundle in "$STAGED_APP/PlugIns/PocketWidgets.appex" "$STAGED_APP"; do
+      codesign --force --sign - --timestamp=none --generate-entitlement-der --entitlements "$ENTITLEMENTS" "$bundle"
+      codesign --verify --strict "$bundle"
+      codesign --display --entitlements - "$bundle" > "$WORK_DIR/signed-entitlements.plist"
+      python3 - "$ENTITLEMENTS" "$WORK_DIR/signed-entitlements.plist" <<'PY'
+from pathlib import Path
+import plistlib
+import sys
+
+requested, embedded = (plistlib.loads(Path(arg).read_bytes()) for arg in sys.argv[1:])
+if requested != embedded or requested.get("com.apple.security.application-groups") != ["group.org.upcpocket.ios.widgets"]:
+    raise SystemExit("Incorrect App Group in code signature")
+PY
+    done
+    IPA_NAME="UPCPocket-build-$BUILD_NUMBER-resign-arm64.ipa"
     ditto -c -k --norsrc --keepParent "$STAGE_DIR/Payload" "$IPA_DIR/$IPA_NAME"
   done
 
@@ -141,7 +164,7 @@ output = Path(sys.argv[1])
 builds = []
 checksums = []
 for number in filter(None, sys.argv[2:4]):
-    filename = f"UPCPocket-build-{number}-unsigned-arm64.ipa"
+    filename = f"UPCPocket-build-{number}-resign-arm64.ipa"
     path = output / filename
     with zipfile.ZipFile(path) as archive:
         if any(not name.startswith("Payload/") for name in archive.namelist()):
@@ -149,6 +172,15 @@ for number in filter(None, sys.argv[2:4]):
         info = plistlib.loads(archive.read("Payload/UPCPocket.app/Info.plist"))
         if info["CFBundleVersion"] != number or info["CFBundleIdentifier"] != "org.upcpocket.ios":
             raise SystemExit(f"Incorrect version or identifier inside {filename}")
+        widget_path = "Payload/UPCPocket.app/PlugIns/PocketWidgets.appex/"
+        widget = plistlib.loads(archive.read(widget_path + "Info.plist"))
+        if (widget["CFBundleIdentifier"] != info["CFBundleIdentifier"] + ".widgets"
+                or widget["CFBundleVersion"] != number
+                or widget["CFBundleShortVersionString"] != info["CFBundleShortVersionString"]
+                or widget["CFBundleSupportedPlatforms"] != ["iPhoneOS"]
+                or widget["NSExtension"]["NSExtensionPointIdentifier"] != "com.apple.widgetkit-extension"
+                or widget_path + widget["CFBundleExecutable"] not in archive.namelist()):
+            raise SystemExit(f"Invalid embedded widget extension inside {filename}")
     checksum = hashlib.sha256(path.read_bytes()).hexdigest()
     checksums.append(f"{checksum}  {filename}\n")
     builds.append({
@@ -159,7 +191,8 @@ for number in filter(None, sys.argv[2:4]):
         "minimum_ios": info["MinimumOSVersion"],
         "architecture": "arm64",
         "platform": "iPhoneOS",
-        "signing": "unsigned; requires local re-signing before installation",
+        "signing": "ad hoc with App Group entitlements, requires local re-signing before installation",
+        "widget_bundle_identifier": widget["CFBundleIdentifier"],
         "sha256": checksum,
     })
 manifest = {
@@ -173,7 +206,7 @@ print(json.dumps(builds, indent=2))
 summary = os.environ.get("GITHUB_STEP_SUMMARY")
 if summary:
     with open(summary, "a") as report:
-        report.write("### Unsigned iPhone builds\n\n")
+        report.write("### iPhone builds for local re-signing\n\n")
         for build in builds:
             report.write(f"- `{build['file']}` (`{build['bundle_identifier']}`) SHA-256 `{build['sha256']}`\n")
         report.write("\nSimulator results and packaging checks do not confirm installation or data retention on a real device.\n")

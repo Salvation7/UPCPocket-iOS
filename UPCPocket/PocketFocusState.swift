@@ -51,6 +51,8 @@ struct FocusInterval: Codable {
         runningSince = start
     }
 
+    var extra: TimeInterval?
+
     var end: Date? { runningSince?.addingTimeInterval(remaining) }
 
     func remaining(at now: Date) -> TimeInterval {
@@ -66,6 +68,8 @@ struct FocusRecord: Identifiable, Codable {
     let endedAt: Date
     let seconds: Int
     let completed: Bool
+    var tag: String?
+    var manual: Bool?
 }
 
 struct PocketFocusState: Codable {
@@ -77,8 +81,17 @@ struct PocketFocusState: Codable {
     var interval: FocusInterval?
     var records: [FocusRecord] = []
 
-    var length: TimeInterval { preset.seconds(for: phase) }
-    var nextBreak: FocusPhase { round + 1 >= preset.durations.every ? .longBreak : .shortBreak }
+    var selectedTag: String?
+    var tags: [String]?
+    var customMinutes: [String: Int]?
+    var longBreakEvery: Int?
+    var automaticFocus: Bool?
+    func duration(_ phase: FocusPhase) -> TimeInterval {
+        if let minutes = customMinutes?[phase.rawValue], (1...240).contains(minutes) { return Double(minutes * 60) }
+        return preset.seconds(for: phase)
+    }
+    var length: TimeInterval { duration(phase) + (interval?.extra ?? 0) }
+    var nextBreak: FocusPhase { round + 1 >= (longBreakEvery ?? preset.durations.every) ? .longBreak : .shortBreak }
 
     mutating func start(at now: Date) -> Bool {
         guard interval?.runningSince == nil else { return false }
@@ -100,7 +113,7 @@ struct PocketFocusState: Codable {
         guard let interval else { return }
         let seconds = completed ? Int(length) : Int(length - interval.remaining(at: now))
         records.insert(FocusRecord(phase: phase, startedAt: interval.startedAt, endedAt: now,
-                                   seconds: max(0, seconds), completed: completed), at: 0)
+                                   seconds: max(0, seconds), completed: completed, tag: phase == .study ? selectedTag : nil), at: 0)
         self.interval = nil
         switch phase {
         case .study:
@@ -112,6 +125,7 @@ struct PocketFocusState: Codable {
         case .shortBreak, .longBreak:
             if phase == .longBreak { round = 0 }
             phase = .study
+            if completed && automaticFocus == true { self.interval = FocusInterval(start: now, length: length) }
         }
     }
 
@@ -120,7 +134,29 @@ struct PocketFocusState: Codable {
     mutating func catchUp(at now: Date) -> Bool {
         guard let end = interval?.end, end <= now else { return false }
         recordEnd(at: end, completed: true)
-        if let breakEnd = interval?.end, breakEnd <= now { recordEnd(at: breakEnd, completed: true) }
+        // Reconcile an already-running pair. Further unattended cycles start on return.
+        if let nextEnd = interval?.end, nextEnd <= now {
+            recordEnd(at: nextEnd, completed: true)
+            if interval != nil { interval = FocusInterval(start: now, length: duration(phase)) }
+        }
         return true
+    }
+}
+
+enum FocusStatistics {
+    static var calendar: Calendar {
+        var value = Calendar(identifier: .gregorian)
+        value.timeZone = .current
+        value.firstWeekday = 2
+        return value
+    }
+    static func day(_ date: Date) -> Date {
+        let cal = calendar
+        let midnight = cal.startOfDay(for: date)
+        return cal.component(.hour, from: date) < 4 ? (cal.date(byAdding: .day, value: -1, to: midnight) ?? midnight) : midnight
+    }
+    static func total(_ records: [FocusRecord]) -> String {
+        let studies = records.filter { $0.phase == .study }
+        return "\(studies.reduce(0) { $0 + $1.seconds } / 60) 分钟 · \(studies.filter(\.completed).count) 个番茄"
     }
 }

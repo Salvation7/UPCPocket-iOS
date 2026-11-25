@@ -341,6 +341,20 @@ enum SchoolCardProtocol {
             URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath == "/cgi-bin/mmpayweb-bin/checkmweb"
     }
 
+    static func checkoutPage(_ url: URL) -> Bool {
+        if tenpay(url) { return true }
+        guard secureHost(url) == host, let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return false }
+        switch parts.percentEncodedPath {
+        case "/campus-card/", "/campus-card/index.html":
+            let names = (parts.queryItems ?? []).filter { $0.name == "name" }
+            return names.count == 1 && names.first?.value == "cardRecharge"
+        case "/charge/order/thirdOrder", "/blade-pay/pay", "/payment", "/payment/", "/payment/index", "/payment/result":
+            return true
+        default:
+            return false
+        }
+    }
+
     static func cashierOrder(_ url: URL) -> URL? {
         guard tenpay(url), let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return nil }
         for key in ["prepay_id", "sign", "package", "redirect_url"] {

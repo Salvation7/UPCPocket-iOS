@@ -6,6 +6,7 @@ struct ContentView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var tab: PocketTab = .home
     @State private var routes: [PocketWidgetKind] = []
+    @State private var timetableGrid = false
     @AppStorage("appearance.mode") private var mode = "跟随系统"
     @StateObject private var timetable = SchoolTimetableStore()
     @StateObject private var tasks = PocketTaskStore()
@@ -23,7 +24,7 @@ struct ContentView: View {
                     case .tasks: PocketTasksView(store: tasks).toolbar(.visible, for: .navigationBar)
                     case .power: NativePowerView().toolbar(.visible, for: .navigationBar)
                     case .balance: SchoolCardView().toolbar(.visible, for: .navigationBar)
-                    case .today, .week: SchoolTimetableView(store: timetable).environmentObject(tasks)
+                    case .today, .week: SchoolTimetableView(store: timetable, grid: $timetableGrid).environmentObject(tasks)
                     }
                 }
         }
@@ -32,8 +33,19 @@ struct ContentView: View {
         .onReceive(timetable.$cache) { PocketWidgetBridge.publishTimetable($0) }
         .onOpenURL { url in
             guard let kind = PocketWidgetKind(url: url) else { return }
-            tab = kind == .today || kind == .week ? .timetable : .home
-            routes = tab == .timetable ? [] : [kind]
+            switch kind {
+            case .today:
+                routes = []
+                tab = .home
+            case .week:
+                routes = []
+                timetable.selectCurrentWeek()
+                timetableGrid = true
+                tab = .timetable
+            case .tasks, .power, .balance:
+                tab = .home
+                routes = [kind]
+            }
         }
     }
 
@@ -42,7 +54,7 @@ struct ContentView: View {
         case .home:
             CampusDashboard(learningPlatformsPinned: $learningPlatformsPinned, timetable: timetable, tasks: tasks) { tab = $0 }
         case .timetable:
-            SchoolTimetableView(store: timetable).environmentObject(tasks)
+            SchoolTimetableView(store: timetable, grid: $timetableGrid).environmentObject(tasks)
         case .services:
             CampusServicesView(learningPlatformsPinned: $learningPlatformsPinned)
         case .focus:

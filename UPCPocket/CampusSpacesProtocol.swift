@@ -101,6 +101,42 @@ struct SeatRoom: Identifiable {
     let occupied: Int?
 }
 
+struct LibraryReservationRecord: Identifiable {
+    let id: String
+    let day: String
+    let begin: String
+    let end: String
+    let location: String
+    let status: String?
+
+    static func parse(_ root: [String: Any], history: Bool) throws -> [Self] {
+        let code = CampusSpaceFields.field(root, "code")
+        if code == "12" { throw CampusSpaceError.loginRequired }
+        guard code == nil || ["0", "200"].contains(code!) else { throw CampusSpaceError.unavailable }
+        if let status = CampusSpaceFields.field(root, "status")?.lowercased(),
+           !["1", "true", "success"].contains(status) { throw CampusSpaceError.unavailable }
+        if let success = CampusSpaceFields.field(root, "success")?.lowercased(),
+           !["1", "true"].contains(success) { throw CampusSpaceError.unavailable }
+        guard let data = root["data"] else { throw CampusSpaceError.invalidResponse }
+        if !history, data is NSNull { return [] }
+        let value = history ? (data as? [String: Any])?["reservations"] : data
+        guard let rows = value as? [[String: Any]], rows.count <= 500 else { throw CampusSpaceError.invalidResponse }
+        var seen = Set<String>()
+        return try rows.map { row in
+            func field(_ key: String) -> String? {
+                guard let value = CampusSpaceFields.field(row, key)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !value.isEmpty, value.count <= 500 else { return nil }
+                return value
+            }
+            guard let id = field("id"), seen.insert(id).inserted, let day = field("date") ?? field("onDate"),
+                  let begin = field("begin"), let end = field("end"), let location = field("location") ?? field("loc") else {
+                throw CampusSpaceError.invalidResponse
+            }
+            return Self(id: id, day: day, begin: begin, end: end, location: location, status: field("stat") ?? field("status"))
+        }
+    }
+}
+
 struct SeatPosition: Identifiable {
     let id: String
     let frame: CGRect

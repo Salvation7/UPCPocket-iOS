@@ -52,14 +52,10 @@ struct PocketWidgetSnapshot: Codable {
 enum PocketWidgetBridge {
     // AltServer can rewrite bundle identifiers. Only use a directory granted by the OS.
     private static var container: URL? {
-        let bundle = Bundle.main
-        guard var identifier = bundle.bundleIdentifier else { return nil }
-        if bundle.bundleURL.pathExtension == "appex", let lastDot = identifier.lastIndex(of: ".") {
-            identifier = String(identifier[..<lastDot])
-        }
         let original = "group.org.upcpocket.ios.widgets"
-        let candidates = [original, "group." + identifier + ".widgets"]
-        for candidate in Set(candidates).sorted(by: { $0 == original && $1 != original }) {
+        let assigned = Bundle.main.object(forInfoDictionaryKey: "ALTAppGroups") as? [String] ?? []
+        let candidates = assigned.filter { $0.hasPrefix(original + ".") } + [original]
+        for candidate in candidates {
             guard let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: candidate),
                   (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else { continue }
             return url
