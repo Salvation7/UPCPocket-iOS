@@ -45,6 +45,7 @@ enum SchoolCardError: LocalizedError {
 
 enum SchoolCardProtocol {
     static let host = "mb-xyk.upc.edu.cn"
+    static let cashierHost = "wx.tenpay.com"
     static let entry = URL(string: "https://mb-xyk.upc.edu.cn/berserker-auth/cas/redirect/wislearn?targetUrl=https%3A%2F%2Fmb-xyk.upc.edu.cn%2Fplat%2F%3Fname%3DloginTransit")!
     static let rechargePage = URL(string: "https://mb-xyk.upc.edu.cn/campus-card/?name=cardRecharge")!
     static let guide = URL(string: "https://nic.upc.edu.cn/7489/list.htm")!
@@ -195,6 +196,11 @@ enum SchoolCardProtocol {
         return url.host?.lowercased()
     }
 
+    static func allowsDocument(_ url: URL, signInHosts: Set<String>, allowsCashier: Bool) -> Bool {
+        guard let domain = secureHost(url) else { return false }
+        return domain == host || signInHosts.contains(domain) || (allowsCashier && domain == cashierHost)
+    }
+
     static func isResult(_ url: URL) -> Bool {
         guard secureHost(url) == host, let path = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath,
               !path.contains("%"), !path.contains("\\"), !path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." })
@@ -337,16 +343,8 @@ enum SchoolCardProtocol {
     }
 
     static func tenpay(_ url: URL) -> Bool {
-        secureHost(url) == "wx.tenpay.com" && url.fragment == nil &&
+        secureHost(url) == cashierHost && url.fragment == nil &&
             URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath == "/cgi-bin/mmpayweb-bin/checkmweb"
-    }
-
-    static func accountTransit(_ url: URL) -> Bool {
-        guard let host = secureHost(url), let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return false }
-        if host == "cas.upc.edu.cn" { return parts.percentEncodedPath.hasPrefix("/cas/") }
-        guard host == self.host else { return false }
-        return ["/berserker-auth/cas/redirect/wislearn", "/berserker-auth/cas/login/wislearn",
-                "/plat", "/plat/", "/plat/index.html"].contains(parts.percentEncodedPath)
     }
 
     static func secureLoginCallback(_ url: URL) -> URL? {
@@ -365,27 +363,13 @@ enum SchoolCardProtocol {
         return amounts.sorted()
     }
 
-    static func checkoutPage(_ url: URL) -> Bool {
-        if tenpay(url) { return true }
-        guard secureHost(url) == host, let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return false }
-        switch parts.percentEncodedPath {
-        case "/campus-card", "/campus-card/", "/campus-card/index.html":
-            let names = (parts.queryItems ?? []).filter { $0.name == "name" }
-            return names.count == 1 && names.first?.value == "cardRecharge"
-        case "/charge/order/thirdOrder", "/blade-pay/pay", "/payment", "/payment/", "/payment/index", "/payment/result":
-            return true
-        default:
-            return false
-        }
-    }
-
     static func navigationRoute(_ url: URL) -> String? {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let scheme = parts.scheme, ["http", "https"].contains(scheme),
               let domain = parts.host?.lowercased(), domain.utf8.count <= 253,
               domain.range(of: #"^[a-z0-9.-]+$"#, options: .regularExpression) != nil else { return nil }
 
-        let schoolHosts = [host, "cas.upc.edu.cn", "i.upc.edu.cn", "portal.upc.edu.cn", "wx.tenpay.com"]
+        let schoolHosts = [host, "cas.upc.edu.cn", "i.upc.edu.cn", "portal.upc.edu.cn", cashierHost]
         guard schoolHosts.contains(domain) else { return "\(scheme)://\(domain)" }
         let segments = parts.percentEncodedPath.split(separator: "/")
         let sanitized = segments.prefix(6).map { segment in

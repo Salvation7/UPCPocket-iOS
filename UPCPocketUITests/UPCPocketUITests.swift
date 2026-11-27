@@ -191,6 +191,23 @@ final class UPCPocketUITests: XCTestCase {
     }
 
     @MainActor
+    func testElectricityRechargeEntryFollowsCampus() throws {
+        let app = XCUIApplication()
+        app.open(try XCTUnwrap(URL(string: "upcpocket://widget/power")))
+        let picker = app.segmentedControls
+        let recharge = app.buttons["power.recharge"]
+        let instructions = app.staticTexts["power.recharge.instructions"]
+        guard tapNavigation(picker.buttons["唐岛湾"].firstMatch), tapNavigation(recharge) else { return }
+        XCTAssertTrue(instructions.waitForExistence(timeout: 5))
+        XCTAssertTrue(instructions.label.contains("唐岛湾售电"))
+        XCTAssertTrue(app.buttons["power.recharge.wechat"].exists)
+        guard tapNavigation(app.navigationBars["电费充值"].buttons.firstMatch) else { return }
+        guard tapNavigation(picker.buttons["古镇口"].firstMatch), tapNavigation(recharge) else { return }
+        XCTAssertTrue(instructions.waitForExistence(timeout: 5))
+        XCTAssertTrue(instructions.label.contains("古镇口售电"))
+    }
+
+    @MainActor
     func testSchoolServiceEntryPoints() {
         let app = XCUIApplication()
         app.launch()

@@ -417,9 +417,12 @@ private struct CardWebView: UIViewRepresentable {
             // Only edit an unambiguous visible amount field, after an explicit tap.
             // The school page owns its confirmation, order creation and payment.
             let script = """
-            if (location.origin !== 'https://mb-xyk.upc.edu.cn' ||
-                !location.pathname.startsWith('/campus-card/') ||
-                new URL(location.href).searchParams.get('name') !== 'cardRecharge') return false;
+            const page = new URL(location.href);
+            const names = page.searchParams.getAll('name');
+            if (page.origin !== 'https://mb-xyk.upc.edu.cn' ||
+                !(page.pathname === '/campus-card/cardRecharge' ||
+                  (['/campus-card', '/campus-card/', '/campus-card/index.html'].includes(page.pathname) &&
+                   names.length === 1 && names[0] === 'cardRecharge'))) return false;
             const fields = Array.from(document.querySelectorAll('input')).filter(e =>
                 !e.disabled && !e.readOnly && e.getClientRects().length > 0 &&
                 (e.type === 'number' || e.inputMode === 'decimal' || (e.placeholder || '').includes('金额')));
@@ -476,9 +479,8 @@ private struct CardWebView: UIViewRepresentable {
         }
 
         private func allowed(_ url: URL) -> Bool {
-            guard let host = SchoolCardProtocol.secureHost(url) else { return false }
-            if (host == SchoolCardProtocol.host || CampusServiceEntry.signInHosts.contains(host)) { return true }
-            return parent.mode != .login && SchoolCardProtocol.tenpay(url)
+            SchoolCardProtocol.allowsDocument(url, signInHosts: CampusServiceEntry.signInHosts,
+                                              allowsCashier: parent.mode != .login && cashierOrder != nil)
         }
 
         private func report(_ message: String, stage: String, url: URL?, previous: URL? = nil) {
@@ -497,14 +499,17 @@ private struct CardWebView: UIViewRepresentable {
                      decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
             guard !ended, let url = action.request.url else { decisionHandler(.cancel); return }
             let main = action.targetFrame?.isMainFrame == true
+            let topLevel = main || action.targetFrame == nil
+            let sourceHost = action.sourceFrame.request.url.flatMap(SchoolCardProtocol.secureHost)
+            let fromCashier = sourceHost == SchoolCardProtocol.cashierHost
+            let toCashier = SchoolCardProtocol.secureHost(url) == SchoolCardProtocol.cashierHost
             if main, action.request.httpMethod == "GET", let secure = SchoolCardProtocol.secureLoginCallback(url),
                cashierOrder == nil {
                 decisionHandler(.cancel)
                 view.load(URLRequest(url: secure))
                 return
             }
-            if parent.mode != .login, (main || action.targetFrame == nil),
-               action.sourceFrame.isMainFrame, let origin = action.sourceFrame.request.url, SchoolCardProtocol.tenpay(origin),
+            if parent.mode != .login, topLevel, action.sourceFrame.isMainFrame, fromCashier,
                SchoolCardProtocol.wechatPayment(url) {
                 decisionHandler(.cancel)
                 if !offeredPayment, let cashierOrder, parent.mode == .portal || parent.onOrder(cashierOrder) {
@@ -519,9 +524,10 @@ private struct CardWebView: UIViewRepresentable {
                 view.load(URLRequest(url: secure))
                 return
             }
-            guard allowed(url) else {
+            let openingCashier = parent.mode != .login && topLevel && SchoolCardProtocol.tenpay(url)
+            guard allowed(url) || openingCashier else {
                 decisionHandler(.cancel)
-                if main || action.targetFrame == nil {
+                if topLevel {
                     report("该跳转超出校园卡服务范围。若已提交充值，请先核对订单状态。",
                            stage: "跳转 · 域名或协议不匹配", url: url, previous: view.url)
                 }
@@ -530,18 +536,9 @@ private struct CardWebView: UIViewRepresentable {
             if parent.mode == .login, main, action.request.httpMethod == "GET", let token = SchoolCardProtocol.resultToken(url) {
                 callbackToken = token
             }
-            if parent.mode != .login, main || action.targetFrame == nil {
-                if parent.mode == .recharge && !SchoolCardProtocol.checkoutPage(url) &&
-                    !(cashierOrder == nil && SchoolCardProtocol.accountTransit(url)) {
-                    decisionHandler(.cancel)
-                    report("校方充值页重定向到了未识别的页面。若已提交充值，请先核对订单状态。",
-                           stage: "跳转 · 充值路径不匹配", url: url, previous: view.url)
-                    return
-                }
-                if SchoolCardProtocol.tenpay(url) {
-                    let fromCashier = action.sourceFrame.request.url.map(SchoolCardProtocol.tenpay) == true
-                    let fromCard = action.sourceFrame.request.url.flatMap(SchoolCardProtocol.secureHost) == SchoolCardProtocol.host
-                    if let callback = SchoolCardProtocol.cashierOrder(url), fromCard,
+            if parent.mode != .login, topLevel {
+                if toCashier {
+                    if let callback = SchoolCardProtocol.cashierOrder(url), sourceHost == SchoolCardProtocol.host,
                        parent.mode == .portal || parent.onOrder(callback) {
                         cashierOrder = callback
                     } else if cashierOrder == nil || !fromCashier ||
@@ -560,7 +557,7 @@ private struct CardWebView: UIViewRepresentable {
             }
             if action.targetFrame == nil {
                 decisionHandler(.cancel)
-                if action.request.httpMethod == "GET" || (cashierOrder != nil && SchoolCardProtocol.tenpay(url)) {
+                if action.request.httpMethod == "GET" || (cashierOrder != nil && toCashier) {
                     view.load(action.request)
                 }
                 return
@@ -576,9 +573,7 @@ private struct CardWebView: UIViewRepresentable {
                     report("学校页面未返回可显示的响应。", stage: "页面响应 · 格式未知", url: response.response.url, previous: view.url)
                     return
                 }
-                guard allowed(url), http.statusCode < 400,
-                      parent.mode != .recharge || SchoolCardProtocol.checkoutPage(url) ||
-                        (cashierOrder == nil && SchoolCardProtocol.accountTransit(url)) else {
+                guard allowed(url), http.statusCode < 400 else {
                     decisionHandler(.cancel)
                     report("学校页面暂不可用。若已提交充值，请先核对订单状态。",
                            stage: "页面响应 · HTTP \(http.statusCode)", url: url, previous: view.url)

@@ -311,9 +311,17 @@ private struct TimetableSchoolBrowser: UIViewRepresentable {
         }
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            let allowed = navigationAction.targetFrame != nil && navigationAction.request.url.map(SchoolTimetableEndpoint.allowsDocument) == true
-            decisionHandler(allowed ? .allow : .cancel)
-            if !allowed, navigationAction.targetFrame?.isMainFrame == true { failure("这个页面不在学校课表登录范围内。") }
+            guard navigationAction.request.url.map(SchoolTimetableEndpoint.allowsDocument) == true else {
+                decisionHandler(.cancel)
+                if navigationAction.targetFrame?.isMainFrame != false { failure("这个页面不在学校课表登录范围内。") }
+                return
+            }
+            if navigationAction.targetFrame == nil {
+                decisionHandler(.cancel)
+                if navigationAction.request.httpMethod == "GET" { webView.load(navigationAction.request) }
+            } else {
+                decisionHandler(.allow)
+            }
         }
         func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
                      decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
