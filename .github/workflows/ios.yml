@@ -1,14 +1,12 @@
 name: iOS self-test builds
 
 on:
-  pull_request:
-    branches: [main]
   workflow_dispatch:
     inputs:
       first_build_number:
         description: "IPA build number"
         required: true
-        default: "17"
+        default: "14"
         type: string
       second_build_number:
         description: "Optional second IPA for an overwrite test"
@@ -25,14 +23,13 @@ concurrency:
 
 jobs:
   build-test-package:
-    name: iOS tests and packaging
+    # Standard runner: free compute for public repositories. Image patches can change.
     runs-on: macos-15
     timeout-minutes: 40
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
       FIRST_BUILD_NUMBER: ${{ inputs.first_build_number }}
       SECOND_BUILD_NUMBER: ${{ inputs.second_build_number }}
-      PR_HEAD_REF: ${{ github.head_ref }}
       SIMULATOR_DESTINATION: "platform=iOS Simulator,name=iPhone 16,OS=26.2"
     steps:
       - name: Check out source
@@ -40,23 +37,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Read the build number for a numbered pull request
-        if: github.event_name == 'pull_request'
-        shell: bash
-        run: |
-          if [[ "$PR_HEAD_REF" =~ ^codex/ios-build-([1-9][0-9]{0,3})$ ]]; then
-            printf 'FIRST_BUILD_NUMBER=%s\nPACKAGE_IPA=true\n' "${BASH_REMATCH[1]}" >> "$GITHUB_ENV"
-          fi
-
       - name: Build and test on the simulator
         run: bash scripts/build-ios.sh test
 
       - name: Package iPhone build
-        if: github.event_name == 'workflow_dispatch' || env.PACKAGE_IPA == 'true'
         run: bash scripts/build-ios.sh package
 
       - name: Upload IPAs for re-signing and checksums
-        if: github.event_name == 'workflow_dispatch' || env.PACKAGE_IPA == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: UPCPocket-device-${{ github.run_number }}-${{ github.run_attempt }}
