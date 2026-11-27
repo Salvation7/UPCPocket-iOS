@@ -46,17 +46,20 @@ SIGNING_SETTINGS=(CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDE
 
 if [[ "$MODE" == all || "$MODE" == test ]]; then
   # Xcode validates this exact device/runtime rather than silently picking another OS.
+  RESULT_BUNDLE="$DIAGNOSTICS_DIR/SimulatorTests-$(date -u +%Y%m%dT%H%M%SZ)-$$.xcresult"
   xcodebuild -project "$PROJECT" -scheme "$SCHEME" -showdestinations 2>&1 \
     | tee "$DIAGNOSTICS_DIR/simulator-destinations.txt"
   xcodebuild test \
     -project "$PROJECT" -scheme "$SCHEME" -configuration Debug \
     -destination "$SIMULATOR_DESTINATION" -destination-timeout 120 \
     -derivedDataPath "$WORK_DIR/simulator" \
-    -resultBundlePath "$DIAGNOSTICS_DIR/SimulatorTests-$(date -u +%Y%m%dT%H%M%SZ)-$$.xcresult" \
+    -resultBundlePath "$RESULT_BUNDLE" \
     -parallel-testing-enabled NO \
     CURRENT_PROJECT_VERSION="$FIRST_BUILD_NUMBER" \
     "${SIGNING_SETTINGS[@]}" 2>&1 \
     | tee "$DIAGNOSTICS_DIR/simulator-test.log"
+  xcrun xcresulttool export attachments --path "$RESULT_BUNDLE" \
+    --output-path "$DIAGNOSTICS_DIR/simulator-attachments"
 fi
 
 if [[ "$MODE" == all || "$MODE" == package ]]; then
