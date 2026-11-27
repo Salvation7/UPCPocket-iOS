@@ -308,9 +308,11 @@ private struct PowerRechargePreviewView: View {
                 let unitPrice = NativePowerProtocol.rechargeUnitPrice.formatted(.number.precision(.fractionLength(2)))
                 Text("按校方页面标价 \(unitPrice) 元/度估算。最低 \(NativePowerProtocol.rechargeMinimum) 元，金额须为整数元。")
             }
-            Section("付款") {
+            Section {
                 Text("当前校方收银台仅显示微信支付，App 内暂不可付款。")
                     .foregroundStyle(.secondary)
+            } header: {
+                Text("付款")
             } footer: {
                 Text("校方页面公布的售电时段为 06:00–22:30。")
             }
