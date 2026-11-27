@@ -30,6 +30,7 @@ enum PortalData {
               CampusServiceEntry.httpsHost(url) == "service.upc.edu.cn",
               let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               parts.fragment == nil, parts.percentEncodedPath.hasPrefix("/v2/"),
+              !parts.path.split(separator: "/").contains(".."),
               !parts.percentEncodedPath.lowercased().contains("%"),
               (parts.queryItems ?? []).allSatisfy({ item in
                   ["id", "app_id", "appId", "form_id", "formId"].contains(item.name) &&

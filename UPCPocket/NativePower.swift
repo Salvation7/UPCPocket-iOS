@@ -173,7 +173,7 @@ private final class PowerMeter: NSObject, ObservableObject, WKNavigationDelegate
                     const cells = Array.from(document.querySelectorAll("#yongdianGrid td")).map(n=>n.textContent.trim());
                     const n = cells.findIndex(s=>s.includes("当前剩余电量"));
                     const ids = n < 0 ? [] : cells.slice(n+2).filter(Boolean);
-                    return {wechat: /请在微信客户端打开链接/.test(document.body?.innerText || ""),
+                    return {wechat: /请在微信客户端打开链接/.test((document.body?.innerText || "").replace(/\s+/g, "")),
                             buildings:opts, amount:n>=0?cells[n+1]:"", room:ids[1]||"", ambiguous:!!document.querySelector("#yonghuGridView")};
                     """#,arguments:[:],in:nil,contentWorld:.defaultClient)
                 guard let body = result as? [String:Any], official(webView.url) else { return }

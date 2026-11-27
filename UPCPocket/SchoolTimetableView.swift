@@ -251,6 +251,7 @@ struct TimetableLoginSheet: View {
     let id: UUID
     @State private var website = CampusIdentity.website
     @State private var webError: String?
+    @State private var browserID = UUID()
 
     var body: some View {
         NavigationStack {
@@ -259,12 +260,16 @@ struct TimetableLoginSheet: View {
                     Text(message).font(.callout).padding(8)
                 }
                 if store.busy { ProgressView("验证课表会话").padding(6) }
-                TimetableSchoolBrowser(website: website, complete: verify, failure: { webError = $0 })
+                TimetableSchoolBrowser(website: website, complete: verify, failure: { webError = $0 }).id(browserID)
             }
             .navigationTitle("学校统一身份认证").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { store.cancelLogin(id) } }
                 ToolbarItem(placement: .confirmationAction) { Button("完成登录", action: verify).disabled(store.busy) }
+                ToolbarItem(placement: .bottomBar) {
+                    Button("重新加载", systemImage: "arrow.clockwise") { webError = nil; browserID = UUID() }
+                        .disabled(store.busy)
+                }
             }
         }
     }

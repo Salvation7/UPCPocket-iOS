@@ -36,10 +36,10 @@ enum CardFixture {
         precondition(SchoolCardProtocol.displayedRechargeAmounts(custom) == [2000, 3000, 5000, 10000, 20000])
         precondition(!SchoolCardProtocol.displayedRechargeAmounts(preset).contains(3000))
         let schoolLogin = URL(string: "https://cas.upc.edu.cn/cas/login")!
-        let callback = URL(string: "http://mb-xyk.upc.edu.cn/berserker-auth/cas/login/wislearn?ticket=synthetic")!
+        let loginCallback = URL(string: "http://mb-xyk.upc.edu.cn/berserker-auth/cas/login/wislearn?ticket=synthetic")!
         precondition(SchoolCardProtocol.accountTransit(SchoolCardProtocol.entry))
         precondition(SchoolCardProtocol.accountTransit(schoolLogin))
-        precondition(SchoolCardProtocol.secureLoginCallback(callback)?.scheme == "https")
+        precondition(SchoolCardProtocol.secureLoginCallback(loginCallback)?.scheme == "https")
         precondition(SchoolCardProtocol.secureLoginCallback(URL(string: "http://not-school.test/berserker-auth/cas/login/wislearn")!) == nil)
         precondition(!SchoolCardProtocol.accountTransit(URL(string: "https://mb-xyk.upc.edu.cn/campus-card/?name=other")!))
         for value: Any in [true, -1, "10.005", ["a"], "3e1"] { rejects { _ = try rules(value, 100) } }
