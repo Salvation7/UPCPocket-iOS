@@ -21,6 +21,7 @@
 		A10000000000000000000045 /* CampusMapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000045 /* CampusMapView.swift */; };
 		A10000000000000000000044 /* CampusMapData.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000044 /* CampusMapData.swift */; };
 		A10000000000000000000043 /* NativePower.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000043 /* NativePower.swift */; };
+		A10000000000000000000072 /* NativePowerProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000072 /* NativePowerProtocol.swift */; };
 		A10000000000000000000042 /* NativeShiguang.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000042 /* NativeShiguang.swift */; };
 		A10000000000000000000041 /* NativePortal.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000041 /* NativePortal.swift */; };
 		A10000000000000000000040 /* CampusOnline.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000040 /* CampusOnline.swift */; };
@@ -74,6 +75,7 @@
 		A20000000000000000000045 /* CampusMapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CampusMapView.swift; sourceTree = "<group>"; };
 		A20000000000000000000044 /* CampusMapData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CampusMapData.swift; sourceTree = "<group>"; };
 		A20000000000000000000043 /* NativePower.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePower.swift; sourceTree = "<group>"; };
+		A20000000000000000000072 /* NativePowerProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePowerProtocol.swift; sourceTree = "<group>"; };
 		A20000000000000000000042 /* NativeShiguang.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeShiguang.swift; sourceTree = "<group>"; };
 		A20000000000000000000041 /* NativePortal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePortal.swift; sourceTree = "<group>"; };
 		A20000000000000000000040 /* CampusOnline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CampusOnline.swift; sourceTree = "<group>"; };
@@ -130,6 +132,7 @@
 				A20000000000000000000045 /* CampusMapView.swift */,
 				A20000000000000000000044 /* CampusMapData.swift */,
 				A20000000000000000000043 /* NativePower.swift */,
+				A20000000000000000000072 /* NativePowerProtocol.swift */,
 				A20000000000000000000042 /* NativeShiguang.swift */,
 				A20000000000000000000041 /* NativePortal.swift */,
 				A20000000000000000000040 /* CampusOnline.swift */,
@@ -278,6 +281,7 @@
 				A10000000000000000000045 /* CampusMapView.swift in Sources */,
 				A10000000000000000000044 /* CampusMapData.swift in Sources */,
 				A10000000000000000000043 /* NativePower.swift in Sources */,
+				A10000000000000000000072 /* NativePowerProtocol.swift in Sources */,
 				A10000000000000000000042 /* NativeShiguang.swift in Sources */,
 				A10000000000000000000041 /* NativePortal.swift in Sources */,
 				A10000000000000000000040 /* CampusOnline.swift in Sources */,
