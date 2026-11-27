@@ -9,6 +9,10 @@
 		A10000000000000000000001 /* UPCPocketApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000001 /* UPCPocketApp.swift */; };
 		A10000000000000000000002 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000002 /* ContentView.swift */; };
 		A10000000000000000000003 /* UPCPocketUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000003 /* UPCPocketUITests.swift */; };
+		A10000000000000000000004 /* LearningPlatformsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000006 /* LearningPlatformsView.swift */; };
+		A10000000000000000000005 /* CampusDirectoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000007 /* CampusDirectoryView.swift */; };
+		A10000000000000000000006 /* campus_directory.json in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000008 /* campus_directory.json */; };
+		A10000000000000000000007 /* UPCPocket-Android-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000009 /* UPCPocket-Android-LICENSE.txt */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -27,6 +31,10 @@
 		A20000000000000000000003 /* UPCPocketUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UPCPocketUITests.swift; sourceTree = "<group>"; };
 		A20000000000000000000004 /* UPCPocket.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = UPCPocket.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A20000000000000000000005 /* UPCPocketUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = UPCPocketUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A20000000000000000000006 /* LearningPlatformsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LearningPlatformsView.swift; sourceTree = "<group>"; };
+		A20000000000000000000007 /* CampusDirectoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CampusDirectoryView.swift; sourceTree = "<group>"; };
+		A20000000000000000000008 /* campus_directory.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = campus_directory.json; sourceTree = "<group>"; };
+		A20000000000000000000009 /* UPCPocket-Android-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "UPCPocket-Android-LICENSE.txt"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -46,7 +54,13 @@
 		};
 		A40000000000000000000002 /* UPCPocket */ = {
 			isa = PBXGroup;
-			children = (A20000000000000000000001 /* UPCPocketApp.swift */, A20000000000000000000002 /* ContentView.swift */);
+			children = (
+				A20000000000000000000001 /* UPCPocketApp.swift */,
+				A20000000000000000000002 /* ContentView.swift */,
+				A20000000000000000000006 /* LearningPlatformsView.swift */,
+				A20000000000000000000007 /* CampusDirectoryView.swift */,
+				A40000000000000000000005 /* Resources */,
+			);
 			path = UPCPocket;
 			sourceTree = "<group>";
 		};
@@ -60,6 +74,15 @@
 			isa = PBXGroup;
 			children = (A20000000000000000000004 /* UPCPocket.app */, A20000000000000000000005 /* UPCPocketUITests.xctest */);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		A40000000000000000000005 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				A20000000000000000000008 /* campus_directory.json */,
+				A20000000000000000000009 /* UPCPocket-Android-LICENSE.txt */,
+			);
+			path = Resources;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -122,7 +145,15 @@
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
-		A50000000000000000000003 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A50000000000000000000003 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000000000000000000006 /* campus_directory.json in Resources */,
+				A10000000000000000000007 /* UPCPocket-Android-LICENSE.txt in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		A50000000000000000000004 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXResourcesBuildPhase section */
 
@@ -130,7 +161,12 @@
 		A50000000000000000000001 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = (A10000000000000000000001 /* UPCPocketApp.swift in Sources */, A10000000000000000000002 /* ContentView.swift in Sources */);
+			files = (
+				A10000000000000000000001 /* UPCPocketApp.swift in Sources */,
+				A10000000000000000000002 /* ContentView.swift in Sources */,
+				A10000000000000000000004 /* LearningPlatformsView.swift in Sources */,
+				A10000000000000000000005 /* CampusDirectoryView.swift in Sources */,
+			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		A50000000000000000000002 /* Sources */ = {

@@ -2,7 +2,7 @@
 
 目标是让你用自己的 iPhone 和学校账号，可靠地查看课表、使用校园服务。开发环境是 Windows，没有 Mac，还有一台可用作第二测试设备的 iPad。第一个可日用版本要经得起这样的使用场景。连网同步本周课表，第二天在教室没有信号时，仍能查到下一节课的时间和地点。
 
-以 Android 正式版 **v2.0.9**（`3893e8424cdd9ad04a30682a4f63dc6333b051ee`）为功能基线。2.1.0 开发分支已加入校园地图、通讯录等改动，等正式版主要功能可用后再单独选取。引用原项目代码或实质性部分时保留原作者版权和 MIT 许可。当前进度为**计划已完成，开发从第 1 步开始**。[安卓正式发布记录](https://github.com/dlam12138/UPCPocket/releases/tag/v2.0.9) · [发布版代码](https://github.com/dlam12138/UPCPocket/tree/3893e8424cdd9ad04a30682a4f63dc6333b051ee) · [上游许可](https://github.com/dlam12138/UPCPocket/blob/3893e8424cdd9ad04a30682a4f63dc6333b051ee/LICENSE) · [已核对的开发版契约](https://github.com/dlam12138/UPCPocket/blob/f9e7a3771ddb4a67a4e6ecb095c0c227d1470342/API.md)
+原有业务以 Android 正式版 **v2.0.9**（`3893e8424cdd9ad04a30682a4f63dc6333b051ee`）为基线。新增校园服务以 **v2.1.0**（`05a1a0e273eb305c45aad8a817259ff41e40d639`）为基线，分阶段接入。引用原项目代码或实质性部分时保留原作者版权和 MIT 许可。[v2.0.9 发布记录](https://github.com/dlam12138/UPCPocket/releases/tag/v2.0.9) · [v2.1.0 发布记录](https://github.com/dlam12138/UPCPocket/releases/tag/v2.1.0) · [上游许可](https://github.com/dlam12138/UPCPocket/blob/05a1a0e273eb305c45aad8a817259ff41e40d639/LICENSE)
 
 ## 设备和实现选择
 
@@ -71,3 +71,8 @@
 - **已验证**。GitHub Actions 使用 Xcode 26.2 和 iPhone 16 的 iOS 26.2 模拟器。启动、构建号、修改开关、结束 App 后重新打开并读取开关的测试通过，1 项测试、0 失败。[构建与测试记录](https://github.com/Salvation7/UPCPocket-iOS/actions/runs/45036477789)
 - **构建状态**。构建 1、2 的待重签 IPA 已下载到本机 `build/ios/iphone-first-test/UPCPocket-unsigned-device-1-1/`。两个包的 SHA-256、arm64 Mach-O 设备平台、`org.upcpocket.ios` 标识和构建号均已重新校验。[GitHub 构建产物](https://github.com/Salvation7/UPCPocket-iOS/actions/runs/45036477789/artifacts/14760725016)
 - **真机验收待做**。按 `README.md` 用同一 Apple 账号和 AltServer 签名安装构建 1，打开测试开关，保留原 App 并覆盖安装构建 2。记录能否启动、构建号是否变成 2、开关是否保留及续签结果。收到真机验收结果后再开始第 2 步。
+
+## v2.1.0 校园服务增量
+
+- iOS 首页通过「校园服务」进入学习平台和校园通讯录。学习平台保留五个入口和校外访问帮助，登录由各平台官网负责。可将整组平台固定到首页。通讯录使用发布版的本机公开办公信息，支持按校区筛选、搜索和查看详情。许可随 App 资源保留。[平台地址来源](https://github.com/dlam12138/UPCPocket/blob/05a1a0e273eb305c45aad8a817259ff41e40d639/app/src/main/java/com/upcpocket/app/ui/learning/LearningPlatforms.kt) · [通讯录数据](https://github.com/dlam12138/UPCPocket/blob/05a1a0e273eb305c45aad8a817259ff41e40d639/feature/directory/src/main/assets/campus_directory.json)
+- 校园地图先移植地点搜索及地图点位关联，再验证双校区离线路网、步行与骑行切换、定位权限和课表地点跳转。古镇口西区按发布版已有的路网覆盖显示。图书馆刷新变化放到第 7A 步，体育馆和游泳馆入口可随校园生活服务接入。周课表组件和日程待办布局分别放到课表数据及待办功能可用后验收。
