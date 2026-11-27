@@ -191,6 +191,22 @@ final class UPCPocketUITests: XCTestCase {
     }
 
     @MainActor
+    func testTangdaowanRechargeEstimateUsesSchoolPrice() throws {
+        let app = XCUIApplication()
+        app.open(try XCTUnwrap(URL(string: "upcpocket://widget/power")))
+        guard tapNavigation(app.segmentedControls.buttons["唐岛湾"].firstMatch) else { return }
+        let preview = app.buttons["power.recharge.preview"].firstMatch
+        XCTAssertTrue(reveal(preview, in: app))
+        guard tapNavigation(preview) else { return }
+        let minimum = app.buttons["power.recharge.amount.30"]
+        XCTAssertTrue(reveal(minimum, in: app))
+        guard tapNavigation(minimum) else { return }
+        let estimate = app.staticTexts["power.recharge.estimate"]
+        XCTAssertTrue(reveal(estimate, in: app))
+        XCTAssertTrue(estimate.label.contains("54.55"))
+    }
+
+    @MainActor
     func testSchoolServiceEntryPoints() {
         let app = XCUIApplication()
         app.launch()

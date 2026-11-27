@@ -123,6 +123,27 @@ enum PowerFixture {
             precondition(exact.kwh == decimal("17.34"))
         } else { fatalError("Expected the exact candidate to succeed") }
 
+        let estimated = NativePowerProtocol.rechargeEstimate("30")
+        precondition(estimated?.yuan == 30 && estimated?.estimatedKwh == decimal("54.55"))
+        precondition(NativePowerProtocol.rechargePresets == [30, 50, 100, 200, 300, 500])
+        for invalid in ["", "29", "30.00", "-30", "３０", "999999999999999999999999999"] {
+            precondition(NativePowerProtocol.rechargeEstimate(invalid) == nil)
+        }
+        let building = "01号楼(1)"
+        let exactMeter = NativePowerProtocol.RechargeTarget(building: building, room: "1101", systemNo: "0022250003")
+        let exactResult = try! NativePowerProtocol.parseResult(exactHTML, requestedRoom: "1101")
+        precondition(NativePowerProtocol.rechargeTarget(exactResult, requestedBuilding: building, requestedRoom: "1101") == exactMeter)
+        precondition(NativePowerProtocol.rechargeTarget(exactResult, requestedBuilding: "02号楼(2)", requestedRoom: "1101") == nil)
+        let byMeter = try! NativePowerProtocol.parseResult(exactHTML, requestedRoom: exactMeter.systemNo)
+        precondition(NativePowerProtocol.rechargeTarget(byMeter, requestedBuilding: building, requestedRoom: exactMeter.systemNo) == exactMeter)
+        let gridOnly = try! NativePowerProtocol.parseResult(successPage("17.34度", room: ""), requestedRoom: "1101")
+        precondition(NativePowerProtocol.rechargeTarget(gridOnly, requestedBuilding: building, requestedRoom: "1101") == nil)
+        let collision = try! NativePowerProtocol.parseResult(
+            successPage("17.34度", systemNo: exactMeter.systemNo)
+                + ambiguousPage([(exactMeter.systemNo, building, "1101"), ("0000000002", building, exactMeter.systemNo)]),
+            requestedRoom: exactMeter.systemNo)
+        precondition(NativePowerProtocol.rechargeTarget(collision, requestedBuilding: building, requestedRoom: exactMeter.systemNo) == nil)
+
         // 页面返回了另一个房间且没有候选表时也不代猜
         let other = try! NativePowerProtocol.parseResult(successPage("5.00度", systemNo: "0000000009", room: "2202"),
                                                          requestedRoom: "1101")
