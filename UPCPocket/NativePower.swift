@@ -48,16 +48,6 @@ struct NativePowerView: View {
             }
         }
         .navigationTitle("宿舍电费")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                NavigationLink {
-                    PowerRechargeView(campus: campus == "古镇口" ? "古镇口" : "唐岛湾")
-                } label: {
-                    Text("电费充值")
-                }
-                .accessibilityIdentifier("power.recharge")
-            }
-        }
         .onAppear {
             if campus.isEmpty { campus = preferred == "古镇口" ? preferred : "唐岛湾" }
             hydrate()
@@ -250,41 +240,6 @@ struct NativePowerView: View {
         store.message = nil
         store.candidates = []
         PocketWidgetBridge.publishPower(amount: nil)
-    }
-}
-
-private struct PowerRechargeView: View {
-    let campus: String
-    @Environment(\.openURL) private var openURL
-    @State private var wechatUnavailable = false
-    private static let support = URL(string: "https://hqc.upc.edu.cn/22198/list.htm")!
-
-    var body: some View {
-        List {
-            Section(campus + "售电") {
-                Text("在微信打开「中国石油大学（华东）」企业号，依次进入「后勤服务 → 微服务 → \(campus)售电」，核对宿舍后在校方页面缴费。")
-                    .accessibilityIdentifier("power.recharge.instructions")
-                Button {
-                    openURL(URL(string: "weixin://")!) { wechatUnavailable = !$0 }
-                } label: {
-                    Label("打开微信", systemImage: "arrow.up.right.square")
-                }
-                .accessibilityIdentifier("power.recharge.wechat")
-                if wechatUnavailable {
-                    Text("未能打开微信，请从手机桌面打开。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-            }
-            Section {
-                CampusBrowserLink(url: Self.support) {
-                    Label("查看学校后勤服务电话", systemImage: "phone")
-                }
-            } footer: {
-                Text("具体充值渠道以公寓一楼用电公示或宿管说明为准。")
-            }
-        }
-        .navigationTitle("电费充值")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
