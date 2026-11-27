@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+
+function embedded(file, name) {
+    const source = readFileSync(new URL("../UPCPocket/" + file, import.meta.url), "utf8");
+    const match = source.match(new RegExp("let " + name + ' = #"""\\r?\\n([\\s\\S]*?)\\r?\\n\\s*"""#'));
+    assert.ok(match, name);
+    return match[1];
+}
+
+const end = vm.runInNewContext(embedded("NativeShiguang.swift", "endTimeParser") + "\neventEnd");
+const boundary = Date.parse("2026-11-13T00:00Z") / 1000;
+assert.equal(end("2026/11/13 06:00 至 07:59", ""), boundary - 60);
+assert.equal(end("2026-11-13 07:00 至 08:00", ""), boundary);
+assert.equal(end("2026年11月12日 23:00 到 2026年11月13日 08:00", ""), boundary);
+assert.equal(end("", "2026.11.13 8:00"), boundary);
+for (const raw of ["时间待定", "2026-11-12 14:00", "2026-02-30 09:00–12:00",
+    "2025-02-29 09:00~12:00", "2026-11-12 22:00 至 01:00", "2026-11-12 22:00 至 25:00"]) {
+    assert.equal(end(raw, ""), null);
+}
+
+const origin = "https://libspace.upc.edu.cn";
+let messages = [];
+let requests = 0;
+const window = {
+    webkit: { messageHandlers: { libraryRecords: { postMessage(m) { messages.push(m); } } } },
+    fetch(_input, opts) { requests++; return Promise.resolve(new Response(opts.testBody)); },
+};
+class XHR {
+    open() {}
+    addEventListener(_name, callback) { this.callback = callback; }
+}
+vm.runInNewContext(embedded("LibrarySeats.swift", "recordObserver"), {
+    window, location: new URL(origin + "/libseat/"), URL, XMLHttpRequest: XHR,
+});
+const row = { id:1, loc:"A12", date:"2026-11-25", begin:"08:00", end:"10:00", privateField:"fixture" };
+async function read(path, result, method = "GET") {
+    const payload = JSON.stringify(result);
+    const outer = await window.fetch(path, {method, testBody:payload});
+    assert.equal(await outer.text(), payload);
+    await new Promise(resolve => setImmediate(resolve));
+}
+await read("/rest/v2/user/reservations?token=fixture", {status:"success",data:[row],extra:"fixture"});
+assert.equal(messages.length, 1);
+assert.equal(messages[0].kind, "current");
+assert.equal(messages[0].root.data[0].loc, "A12");
+assert.ok(!JSON.stringify(messages[0]).includes("fixture"));
+const xhr = new XHR();
+xhr.open("GET", "/rest/v2/history/2/50");
+xhr.status = 200;
+xhr.response = JSON.stringify({data:{reservations:[row]}});
+xhr.callback();
+assert.equal(messages[1].page, 2);
+assert.equal(messages[1].root.data.reservations[0].id, 1);
+await read("/rest/v2/user", {data:{unrelated:"fixture"}});
+await read("https://example.org/rest/v2/user/reservations", {data:[row]});
+await read("/rest/v2/user/reservations", {data:[row]}, "POST");
+assert.equal(messages.length, 2);
+assert.equal(requests, 4);
+await read("/rest/v2/room/layoutByDate/2/2026-11-26", {data:{layout:{
+    1002:{id:14,name:"A2",enabled:1,local:false,status:"FREE",privateField:"fixture"},
+    1003:{id:15,name:"A3",enabled:true,local:true,status:"FREE"},
+    1004:{id:16,name:"A4",enabled:true,local:false,status:"AWAY"}
+}}});
+assert.equal(messages[2].scope, "2026-11-26 · 阅览室 2");
+assert.deepEqual([...messages[2].items.map(s => s.free)], [true,false,false]);
+assert.equal(messages[2].items[0].row, 1);
+assert.equal(messages[2].items[0].col, 2);
+assert.ok(!JSON.stringify(messages[2]).includes("fixture"));
+await read("/rest/v2/searchSeats/2026-11-26/480/600", {data:{seats:[]}});
+assert.equal(messages[3].scope, "2026-11-26 · 08:00–10:00");
+console.log("Shiguang times and authorized library records, seat maps and time search passed.");

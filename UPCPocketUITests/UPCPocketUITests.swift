@@ -135,11 +135,120 @@ final class UPCPocketUITests: XCTestCase {
         let phone = app.descendants(matching: .any)
             .matching(identifier: "directory-phone-053286983086").firstMatch
         XCTAssertTrue(reveal(phone, in: app))
+
+        let map = app.buttons["在校园地图查看"].firstMatch
+        guard reveal(map, in: app, swipingUp: false) else {
+            XCTFail("The admissions office has no campus map action")
+            return
+        }
+        map.tap()
+        let destination = app.buttons["campus-map-search"].firstMatch
+        XCTAssertTrue(destination.waitForExistence(timeout: 10))
+        XCTAssertTrue(destination.label.contains("行政楼"))
+        guard tapNavigation(app.buttons["campus-map-plan"].firstMatch) else { return }
+        XCTAssertTrue(app.buttons["开始导航"].firstMatch.waitForExistence(timeout: 12))
+    }
+
+    @MainActor
+    func testWidgetLinksOpenNativeDestinations() throws {
+        let app = XCUIApplication()
+        let destinations = [
+            ("tasks", app.navigationBars["待办"]),
+            ("today", app.staticTexts["today-courses"]),
+            ("balance", app.navigationBars["校园卡余额"]),
+            ("week", app.buttons["timetable-tab"]),
+            ("power", app.navigationBars["宿舍电费"])
+        ]
+        for (kind, destination) in destinations {
+            let url = try XCTUnwrap(URL(string: "upcpocket://widget/" + kind))
+            app.open(url)
+            if kind == "week" {
+                XCTAssertTrue(destination.waitForExistence(timeout: 8) && destination.isSelected)
+            } else {
+                XCTAssertTrue(destination.waitForExistence(timeout: 8), "Widget destination missing: \(kind)")
+            }
+        }
+    }
+
+    @MainActor
+    func testSchoolServiceEntryPoints() {
+        let app = XCUIApplication()
+        app.launch()
+        guard tapNavigation(app.buttons["timetable-tab"].firstMatch) else { return }
+        XCTAssertTrue(app.buttons["timetable.connect"].firstMatch.waitForExistence(timeout: 5))
+        guard tapNavigation(app.buttons["home-tab"].firstMatch) else { return }
+        let card = app.buttons["home-card-balance"].firstMatch
+        XCTAssertTrue(reveal(card, in: app))
+        guard tapNavigation(card) else { return }
+        let entry = app.descendants(matching: .any).matching(identifier: "school-card.open").firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testClassroomAndLibraryHaveInAppControls() {
+        let app = XCUIApplication()
+        app.launch()
+        let classrooms = app.buttons["home-service-classrooms"].firstMatch
+        XCTAssertTrue(reveal(classrooms, in: app))
+        classrooms.tap()
+        XCTAssertTrue(app.navigationBars["空闲教室"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["上午"].firstMatch.exists)
+        let period = app.buttons["第 3 节"].firstMatch
+        XCTAssertTrue(reveal(period, in: app))
+        period.tap()
+        XCTAssertTrue(period.isSelected)
+        let query = app.buttons["查询空闲教室"].firstMatch
+        XCTAssertTrue(reveal(query, in: app))
+        app.terminate()
+        app.launch()
+        let library = app.buttons["home-service-library"].firstMatch
+        XCTAssertTrue(reveal(library, in: app))
+        library.tap()
+        XCTAssertTrue(app.navigationBars["图书馆"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["座位图与按时段找座"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["古镇口东区座位"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["求是座位"].firstMatch.exists)
+    }
+
+    @MainActor
+    func testTasksAndFocusSurviveColdStart() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let title = "Study " + String(UUID().uuidString.prefix(6))
+        guard tapNavigation(app.buttons["task.open"].firstMatch),
+              tapNavigation(app.buttons["task.add"].firstMatch) else { return }
+        let field = app.textFields["task.title"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText(title)
+        guard tapNavigation(app.buttons["task.save"].firstMatch) else { return }
+        let toggle = app.buttons["task.toggle." + title].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+
+        app.terminate()
+        app.launch()
+        guard tapNavigation(app.buttons["task.open"].firstMatch),
+              tapNavigation(toggle) else { return }
+
+        app.terminate()
+        app.launch()
+        guard tapNavigation(app.buttons["focus-tab"].firstMatch),
+              tapNavigation(app.buttons["focus.start"].firstMatch) else { return }
+        app.terminate()
+        app.launch()
+        guard tapNavigation(app.buttons["focus-tab"].firstMatch),
+              tapNavigation(app.buttons["focus.pause"].firstMatch) else { return }
+        XCTAssertTrue(app.buttons["focus.start"].firstMatch.waitForExistence(timeout: 5))
     }
 
     @MainActor
     private func openSelfTest(in app: XCUIApplication) -> Bool {
-        tapNavigation(app.buttons["home-settings"].firstMatch)
+        guard tapNavigation(app.buttons["home-settings"].firstMatch) else { return false }
+        guard reveal(app.switches["update-check-toggle"].firstMatch, in: app) else {
+            XCTFail("The persisted update check could not be reached in Settings")
+            return false
+        }
+        return true
     }
 
     @MainActor

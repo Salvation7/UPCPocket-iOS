@@ -24,9 +24,12 @@ fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 
 # Keep dispatch input out of shell commands, and use a CFBundleVersion-compatible range.
 [[ "$FIRST_BUILD_NUMBER" =~ ^[1-9][0-9]{0,3}$ ]] || fail 'First build number must be an integer from 1 to 9999.'
-SECOND_BUILD_NUMBER="${SECOND_BUILD_NUMBER:-$((FIRST_BUILD_NUMBER + 1))}"
-[[ "$SECOND_BUILD_NUMBER" =~ ^[1-9][0-9]{0,3}$ ]] || fail 'Second build number must be an integer from 1 to 9999.'
-(( SECOND_BUILD_NUMBER > FIRST_BUILD_NUMBER )) || fail 'The second build number must be greater than the first.'
+BUILD_NUMBERS=("$FIRST_BUILD_NUMBER")
+if [[ -n "$SECOND_BUILD_NUMBER" ]]; then
+  [[ "$SECOND_BUILD_NUMBER" =~ ^[1-9][0-9]{0,3}$ ]] || fail 'Second build number must be an integer from 1 to 9999.'
+  (( SECOND_BUILD_NUMBER > FIRST_BUILD_NUMBER )) || fail 'The second build number must be greater than the first.'
+  BUILD_NUMBERS+=("$SECOND_BUILD_NUMBER")
+fi
 [[ "$(uname -s)" == Darwin ]] || fail 'This script needs macOS and full Xcode; use the iOS GitHub Actions workflow from Windows.'
 [[ -f "$PROJECT/project.pbxproj" ]] || fail "Xcode project is missing: $PROJECT"
 
@@ -45,6 +48,22 @@ SIGNING_SETTINGS=(CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDE
 } | tee "$DIAGNOSTICS_DIR/toolchain.txt"
 
 if [[ "$MODE" == all || "$MODE" == test ]]; then
+  xcrun swiftc "$ROOT_DIR/UPCPocket/SchoolTimetableProtocol.swift" \
+    "$ROOT_DIR/scripts/check_timetable.swift" -o "$WORK_DIR/check-timetable"
+  "$WORK_DIR/check-timetable" | tee "$DIAGNOSTICS_DIR/timetable-check.log"
+  xcrun swiftc "$ROOT_DIR/UPCPocket/PocketFocusState.swift" \
+    "$ROOT_DIR/scripts/check_focus.swift" -o "$WORK_DIR/check-focus"
+  "$WORK_DIR/check-focus" | tee "$DIAGNOSTICS_DIR/focus-check.log"
+  xcrun swiftc "$ROOT_DIR/UPCPocket/SchoolCardProtocol.swift" \
+    "$ROOT_DIR/scripts/check_card.swift" -o "$WORK_DIR/check-card"
+  "$WORK_DIR/check-card" | tee "$DIAGNOSTICS_DIR/card-check.log"
+  xcrun swiftc "$ROOT_DIR/UPCPocket/CampusMapData.swift" \
+    "$ROOT_DIR/scripts/check_campus_map.swift" -o "$WORK_DIR/check-map"
+  "$WORK_DIR/check-map" "$ROOT_DIR/UPCPocket/Resources/campus_map.json" | tee "$DIAGNOSTICS_DIR/map-check.log"
+  xcrun swiftc "$ROOT_DIR/UPCPocket/CampusSpacesProtocol.swift" \
+    "$ROOT_DIR/scripts/check_spaces.swift" -o "$WORK_DIR/check-spaces"
+  "$WORK_DIR/check-spaces" | tee "$DIAGNOSTICS_DIR/spaces-check.log"
+  node "$ROOT_DIR/scripts/check_school_services.mjs" | tee "$DIAGNOSTICS_DIR/school-services-check.log"
   # Xcode validates this exact device/runtime rather than silently picking another OS.
   RESULT_BUNDLE="$DIAGNOSTICS_DIR/SimulatorTests-$(date -u +%Y%m%dT%H%M%SZ)-$$.xcresult"
   xcodebuild -project "$PROJECT" -scheme "$SCHEME" -showdestinations 2>&1 \
@@ -63,7 +82,7 @@ if [[ "$MODE" == all || "$MODE" == test ]]; then
 fi
 
 if [[ "$MODE" == all || "$MODE" == package ]]; then
-  for BUILD_NUMBER in "$FIRST_BUILD_NUMBER" "$SECOND_BUILD_NUMBER"; do
+  for BUILD_NUMBER in "${BUILD_NUMBERS[@]}"; do
     DERIVED_DATA="$WORK_DIR/device-$BUILD_NUMBER"
     xcodebuild build \
       -project "$PROJECT" -scheme "$SCHEME" -configuration Release \
@@ -86,7 +105,13 @@ if [[ "$MODE" == all || "$MODE" == package ]]; then
       "$DIAGNOSTICS_DIR/device-platform-$BUILD_NUMBER.txt" \
       || fail 'Executable is not built for iOS devices.'
 
-    # Fail if the project stops using CURRENT_PROJECT_VERSION in its Info.plist.
+    WIDGET_PATH="$APP_PATH/PlugIns/PocketWidgets.appex"
+    [[ -d "$WIDGET_PATH" && ! -e "$WIDGET_PATH/embedded.mobileprovision" ]] \
+      || fail 'Missing unprovisioned PocketWidgets extension.'
+    WIDGET_EXECUTABLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$WIDGET_PATH/Info.plist")"
+    [[ "$(xcrun lipo -archs "$WIDGET_PATH/$WIDGET_EXECUTABLE")" == arm64 ]] \
+      || fail 'Widget executable must contain only arm64.'
+
     python3 - "$APP_PATH/Info.plist" "$BUILD_NUMBER" "$BUNDLE_IDENTIFIER" <<'PY'
 import plistlib
 import sys
@@ -105,8 +130,49 @@ PY
 
     STAGE_DIR="$WORK_DIR/package-$BUILD_NUMBER"
     mkdir -p "$STAGE_DIR/Payload"
-    ditto "$APP_PATH" "$STAGE_DIR/Payload/UPCPocket.app"
-    IPA_NAME="UPCPocket-build-$BUILD_NUMBER-unsigned-arm64.ipa"
+    STAGED_APP="$STAGE_DIR/Payload/UPCPocket.app"
+    ditto "$APP_PATH" "$STAGED_APP"
+    ENTITLEMENTS="$ROOT_DIR/WidgetExtension/PocketWidgets.entitlements"
+    # AltServer reads each executable's signature to request its shared App Group.
+    for bundle in "$STAGED_APP/PlugIns/PocketWidgets.appex" "$STAGED_APP"; do
+      codesign --force --sign - --timestamp=none --generate-entitlement-der --entitlements "$ENTITLEMENTS" "$bundle"
+      codesign --verify --strict "$bundle"
+      python3 - "$ENTITLEMENTS" "$bundle" <<'PY'
+from pathlib import Path
+import plistlib
+import struct
+import sys
+
+# Read the embedded XML entitlement slot AltServer consumes. Newer versions of
+# codesign can print a human-readable entitlement dictionary instead of XML.
+entitlements, bundle = map(Path, sys.argv[1:])
+info = plistlib.loads((bundle / "Info.plist").read_bytes())
+macho = (bundle / info["CFBundleExecutable"]).read_bytes()
+assert struct.unpack_from("<I", macho)[0] == 0xfeedfacf
+offset = 32
+embedded = None
+for _ in range(struct.unpack_from("<I", macho, 16)[0]):
+    command, size = struct.unpack_from("<II", macho, offset)
+    if command == 0x1d:
+        start, length = struct.unpack_from("<II", macho, offset + 8)
+        signature = macho[start:start + length]
+        magic, _, slots = struct.unpack_from(">III", signature)
+        assert magic == 0xfade0cc0
+        for i in range(slots):
+            slot, index = struct.unpack_from(">II", signature, 12 + i * 8)
+            if slot == 5:
+                magic, length = struct.unpack_from(">II", signature, index)
+                assert magic == 0xfade7171
+                embedded = plistlib.loads(signature[index + 8:index + length])
+    offset += size
+requested = plistlib.loads(entitlements.read_bytes())
+if requested != embedded or requested.get("com.apple.security.application-groups") != ["group.org.upcpocket.ios.widgets"]:
+    raise SystemExit("Incorrect App Group in " + bundle.name + " code signature")
+print("Verified App Group in " + bundle.name)
+
+PY
+    done
+    IPA_NAME="UPCPocket-build-$BUILD_NUMBER-resign-arm64.ipa"
     ditto -c -k --norsrc --keepParent "$STAGE_DIR/Payload" "$IPA_DIR/$IPA_NAME"
   done
 
@@ -122,8 +188,8 @@ import zipfile
 output = Path(sys.argv[1])
 builds = []
 checksums = []
-for number in sys.argv[2:4]:
-    filename = f"UPCPocket-build-{number}-unsigned-arm64.ipa"
+for number in filter(None, sys.argv[2:4]):
+    filename = f"UPCPocket-build-{number}-resign-arm64.ipa"
     path = output / filename
     with zipfile.ZipFile(path) as archive:
         if any(not name.startswith("Payload/") for name in archive.namelist()):
@@ -131,6 +197,22 @@ for number in sys.argv[2:4]:
         info = plistlib.loads(archive.read("Payload/UPCPocket.app/Info.plist"))
         if info["CFBundleVersion"] != number or info["CFBundleIdentifier"] != "org.upcpocket.ios":
             raise SystemExit(f"Incorrect version or identifier inside {filename}")
+        widget_path = "Payload/UPCPocket.app/PlugIns/PocketWidgets.appex/"
+        widget = plistlib.loads(archive.read(widget_path + "Info.plist"))
+        # AltServer for Windows builds the extension's registration name from
+        # the two bundle names. Check the actual packaged metadata before upload.
+        for bundle in (info, widget):
+            for key in ("CFBundleName", "CFBundleDisplayName"):
+                name = bundle.get(key, bundle.get("CFBundleName", ""))
+                if not isinstance(name, str) or not name.strip() or not name.isascii() or not name.isprintable():
+                    raise SystemExit(f"Invalid AltServer registration name ({key}) in {bundle['CFBundleIdentifier']}")
+        if (widget["CFBundleIdentifier"] != info["CFBundleIdentifier"] + ".widgets"
+                or widget["CFBundleVersion"] != number
+                or widget["CFBundleShortVersionString"] != info["CFBundleShortVersionString"]
+                or widget["CFBundleSupportedPlatforms"] != ["iPhoneOS"]
+                or widget["NSExtension"]["NSExtensionPointIdentifier"] != "com.apple.widgetkit-extension"
+                or widget_path + widget["CFBundleExecutable"] not in archive.namelist()):
+            raise SystemExit(f"Invalid embedded widget extension inside {filename}")
     checksum = hashlib.sha256(path.read_bytes()).hexdigest()
     checksums.append(f"{checksum}  {filename}\n")
     builds.append({
@@ -141,7 +223,8 @@ for number in sys.argv[2:4]:
         "minimum_ios": info["MinimumOSVersion"],
         "architecture": "arm64",
         "platform": "iPhoneOS",
-        "signing": "unsigned; requires local re-signing before installation",
+        "signing": "ad hoc with App Group entitlements, requires local re-signing before installation",
+        "widget_bundle_identifier": widget["CFBundleIdentifier"],
         "sha256": checksum,
     })
 manifest = {
@@ -155,10 +238,9 @@ print(json.dumps(builds, indent=2))
 summary = os.environ.get("GITHUB_STEP_SUMMARY")
 if summary:
     with open(summary, "a") as report:
-        report.write("### Two unsigned device builds\n\n")
-        report.write("Install build A first, change the saved setting, then re-sign and install build B with the same Apple account.\n\n")
-        for label, build in zip(("A", "B"), builds):
-            report.write(f"- {label}: `{build['file']}`; bundle `{build['bundle_identifier']}`; SHA-256 `{build['sha256']}`\n")
+        report.write("### iPhone builds for local re-signing\n\n")
+        for build in builds:
+            report.write(f"- `{build['file']}` (`{build['bundle_identifier']}`) SHA-256 `{build['sha256']}`\n")
         report.write("\nSimulator results and packaging checks do not confirm installation or data retention on a real device.\n")
 PY
 fi

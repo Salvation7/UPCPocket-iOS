@@ -76,3 +76,17 @@
 
 - iOS 首页通过「校园服务」进入学习平台和校园通讯录。学习平台保留五个入口和校外访问帮助，登录由各平台官网负责。可将整组平台固定到首页。通讯录使用发布版的本机公开办公信息，支持按校区筛选、搜索和查看详情。许可随 App 资源保留。[平台地址来源](https://github.com/dlam12138/UPCPocket/blob/05a1a0e273eb305c45aad8a817259ff41e40d639/app/src/main/java/com/upcpocket/app/ui/learning/LearningPlatforms.kt) · [通讯录数据](https://github.com/dlam12138/UPCPocket/blob/05a1a0e273eb305c45aad8a817259ff41e40d639/feature/directory/src/main/assets/campus_directory.json)
 - 校园地图先移植地点搜索及地图点位关联，再验证双校区离线路网、步行与骑行切换、定位权限和课表地点跳转。古镇口西区按发布版已有的路网覆盖显示。图书馆刷新变化放到第 7A 步，体育馆和游泳馆入口可随校园生活服务接入。周课表组件和日程待办布局分别放到课表数据及待办功能可用后验收。
+- iOS 26.2 模拟器通过三项测试。按公开电话搜索招生办公室并打开详情，学习平台固定后冷启动仍在首页，原有自测开关也继续保存。构建 3 和 4 已下载到本机 `build/ios/campus-services-test/`，已核对 arm64 设备平台、构建号、SHA-256、通讯录和许可证。两包待重签及真机覆盖验收。[本轮构建与测试](https://github.com/Salvation7/UPCPocket-iOS/actions/runs/45121040636)
+
+## v2.1.0 首页和悬浮导航
+
+- 首页和服务页参考 Android v2.1.0。底栏包含首页、课表、服务、专注。iOS 26 使用系统 Liquid Glass，旧版使用模糊材质。构建号和测试开关移到首页右上角设置。[安卓发布版](https://github.com/dlam12138/UPCPocket/releases/tag/v2.1.0)
+- iOS 26.2 模拟器通过三项测试，覆盖首页和四个导航入口、通讯录搜索、学习平台固定和自测开关持久化。已核对 `build/ios/android-home-test/` 中构建 5、6 的包标识、构建号、设备架构和 SHA-256。[本轮构建与测试](https://github.com/Salvation7/UPCPocket-iOS/actions/runs/45386446624)
+- 用户已打开构建 3。用同一 Apple 账号将构建 5 覆盖到 iPhone 上，检查首页和底栏，打开「覆盖安装测试」。保持 App 已安装，再覆盖构建 6，确认构建号和开关状态。覆盖与续签仍待真机验收。
+
+## 个人课表、校园卡入口、待办和专注
+
+- 课表使用校方交互登录页。成功读取课表索引后，以当前会话获取所选学期和教学周数据。可查看今日课程、周视图和课程详情，离线打开已同步周，退出时清除缓存。用本人账号核对校园网和移动网络下的首次同步、切周和退出结果。
+- 本机待办支持截止时间、一次性提醒、修改、完成和删除。专注支持暂停、继续、休息、历史和冷启动恢复。通知送达和锁屏后恢复需在真机验收。
+- 校园卡通过学校 HTTPS 页面查看，首页提供入口。安卓读取数字余额的 HTTP 接口没有携带学校登录 Cookie。已查到的 HTTPS 查卡协议还缺少经核实的余额字段和金额单位。本人登录后的页面与金额需真机核对。
+- 构建 9 和 10 位于 `build/ios/campus-features-final/`。已核对两包标识、arm64 真机平台和 SHA-256。iPhone 16 / iOS 26.2 模拟器通过 5 项 UI 回归测试，另通过课表合成数据、会话隔离、缓存及计时恢复测试。真机覆盖、校方登录、实际课程和金额仍待验收。[构建与测试](https://github.com/Salvation7/UPCPocket-iOS/actions/runs/45530754385)

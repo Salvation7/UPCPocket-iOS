@@ -3,30 +3,64 @@ import UIKit
 
 struct ContentView: View {
     @AppStorage("services.learning-platforms.pinned") private var learningPlatformsPinned = false
+    @AppStorage("appearance.style") private var style = "轻量玻璃"
+    @AppStorage("appearance.palette") private var palette = "蓝"
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var tab: PocketTab = .home
+    @State private var routes: [PocketWidgetKind] = []
+    @State private var timetableGrid = false
+    @AppStorage("appearance.mode") private var mode = "跟随系统"
+    @StateObject private var timetable = SchoolTimetableStore()
+    @StateObject private var tasks = PocketTaskStore()
+    @StateObject private var focus = PocketFocusStore()
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $routes) {
             page
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(CampusColors.page.ignoresSafeArea())
                 .safeAreaInset(edge: .bottom, spacing: 0) { dock }
                 .toolbar(.hidden, for: .navigationBar)
+                .navigationDestination(for: PocketWidgetKind.self) { kind in
+                    switch kind {
+                    case .tasks: PocketTasksView(store: tasks).toolbar(.visible, for: .navigationBar)
+                    case .power: NativePowerView().toolbar(.visible, for: .navigationBar)
+                    case .balance: SchoolCardView().toolbar(.visible, for: .navigationBar)
+                    case .today, .week: SchoolTimetableView(store: timetable, grid: $timetableGrid).environmentObject(tasks)
+                    }
+                }
         }
-        .tint(CampusColors.accent)
+        .tint(CampusColors.palette(palette))
+        .preferredColorScheme(mode == "深色" ? .dark : mode == "浅色" ? .light : nil)
+        .onReceive(timetable.$cache) { PocketWidgetBridge.publishTimetable($0) }
+        .onOpenURL { url in
+            guard let kind = PocketWidgetKind(url: url) else { return }
+            switch kind {
+            case .today:
+                routes = []
+                tab = .home
+            case .week:
+                routes = []
+                timetable.selectCurrentWeek()
+                timetableGrid = true
+                tab = .timetable
+            case .tasks, .power, .balance:
+                tab = .home
+                routes = [kind]
+            }
+        }
     }
 
     @ViewBuilder private var page: some View {
         switch tab {
         case .home:
-            CampusDashboard(learningPlatformsPinned: $learningPlatformsPinned) { tab = $0 }
+            CampusDashboard(learningPlatformsPinned: $learningPlatformsPinned, timetable: timetable, tasks: tasks) { tab = $0 }
         case .timetable:
-            TimetableLandingPage(learningPlatformsPinned: $learningPlatformsPinned)
+            SchoolTimetableView(store: timetable, grid: $timetableGrid).environmentObject(tasks)
         case .services:
             CampusServicesView(learningPlatformsPinned: $learningPlatformsPinned)
         case .focus:
-            FocusLandingPage()
+            PocketFocusView(store: focus).environmentObject(tasks)
         }
     }
 
@@ -64,7 +98,7 @@ struct ContentView: View {
 
     @ViewBuilder
     private func dockSurface(for content: some View) -> some View {
-        if reduceTransparency {
+        if reduceTransparency || style == "实色" {
             content
                 .background(CampusColors.card, in: Capsule())
                 .overlay { Capsule().strokeBorder(CampusColors.border, lineWidth: 1) }
@@ -108,7 +142,12 @@ private enum PocketTab: String, CaseIterable, Identifiable {
 }
 
 private struct CampusDashboard: View {
+    @AppStorage("home.webPins") private var webPins = ""
+    @AppStorage("home.pinnedServices") private var pinned = CampusService.initialPins
+    @ObservedObject private var card = SchoolCardStore.shared
     @Binding var learningPlatformsPinned: Bool
+    @ObservedObject var timetable: SchoolTimetableStore
+    @ObservedObject var tasks: PocketTaskStore
     @Environment(\.dynamicTypeSize) private var typeSize
     let selectTab: (PocketTab) -> Void
 
@@ -121,9 +160,7 @@ private struct CampusDashboard: View {
                     .font(.headline)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("today-courses")
-                Text("课表同步待接入。")
-                    .font(.subheadline)
-                    .foregroundStyle(CampusColors.muted)
+                TimetableTodaySummary(store: timetable)
                 Button("查看课表") { selectTab(.timetable) }
                     .buttonStyle(.plain)
                     .font(.subheadline.weight(.semibold))
@@ -135,7 +172,7 @@ private struct CampusDashboard: View {
             .padding(14)
             .campusCard()
 
-            CampusStatusCard(title: "待办", message: "待办功能尚未接入。")
+            PocketTaskSummary(store: tasks)
             shortcuts
             campusCard
         }
@@ -158,7 +195,7 @@ private struct CampusDashboard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             NavigationLink {
-                PocketSettings()
+                PocketSettings(timetable: timetable)
             } label: {
                 CampusIconBadge(systemImage: "gearshape", diameter: 48)
             }
@@ -210,11 +247,14 @@ private struct CampusDashboard: View {
                     .accessibilityIdentifier(service == .learning ? "pinned-learning-platforms" : "home-service-\(service.rawValue)")
                 }
             }
+            ForEach(CampusWebPage.catalog.filter { webPins.components(separatedBy: "\n").contains($0.id) }) { page in
+                CampusWebPageRow(page: page).campusCard()
+            }
         }
     }
 
     private var homeServices: [CampusService] {
-        let defaults: [CampusService] = [.electricity, .classrooms, .library, .secondClassroom]
+        let defaults = pinned.split(separator: ",").compactMap { CampusService(rawValue: String($0)) }
         return learningPlatformsPinned ? defaults + [.learning] : defaults
     }
 
@@ -226,16 +266,25 @@ private struct CampusDashboard: View {
                 .accessibilityAddTraits(.isHeader)
 
             VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("总余额").font(.headline)
-                        Text("校园卡余额待接入。")
-                            .font(.subheadline)
-                            .foregroundStyle(CampusColors.muted)
+                NavigationLink {
+                    SchoolCardView()
+                        .toolbar(.visible, for: .navigationBar)
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(card.balance.map { SchoolCardProtocol.money($0.total) } ?? "查看本人余额").font(.headline).monospacedDigit()
+                            Text("学校校园卡服务")
+                                .font(.subheadline)
+                                .foregroundStyle(CampusColors.muted)
+                        }
+                        Spacer(minLength: 8)
+                        CampusIconBadge(systemImage: "wallet.bifold", diameter: 40)
                     }
-                    Spacer(minLength: 8)
-                    CampusIconBadge(systemImage: "wallet.bifold", diameter: 40)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("home-card-balance")
 
                 let layout = typeSize.isAccessibilitySize
                     ? AnyLayout(VStackLayout(spacing: 8))
@@ -248,6 +297,7 @@ private struct CampusDashboard: View {
             .padding(14)
             .campusCard()
         }
+        .task { card.restore(section: .balance, month: nil) }
     }
 
     private func campusCardAction(_ service: CampusService, title: String) -> some View {
@@ -275,61 +325,6 @@ private struct CampusDashboard: View {
     }()
 }
 
-private struct TimetableLandingPage: View {
-    @Binding var learningPlatformsPinned: Bool
-
-    var body: some View {
-        CampusPage {
-            Text("课表").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-            VStack(alignment: .leading, spacing: 14) {
-                CampusIconBadge(systemImage: "calendar", diameter: 46)
-                Text("连接课表").font(.title3.bold())
-                Text("课表同步尚未接入，可以从校园网页查看学校课表。")
-                    .font(.subheadline)
-                    .foregroundStyle(CampusColors.muted)
-
-                NavigationLink {
-                    CampusService.campusWeb.destination(learningPlatformsPinned: $learningPlatformsPinned)
-                        .toolbar(.visible, for: .navigationBar)
-                } label: {
-                    Label("校园网页", systemImage: "globe")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(CampusColors.badge, in: Capsule())
-                }
-                .buttonStyle(.plain)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(20)
-            .campusCard()
-        }
-    }
-}
-
-private struct FocusLandingPage: View {
-    var body: some View {
-        CampusPage {
-            Text("专注").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-            ZStack {
-                Circle().strokeBorder(CampusColors.border, lineWidth: 12)
-                Image(systemName: "timer")
-                    .font(.system(size: 44, weight: .medium))
-                    .foregroundStyle(CampusColors.accent)
-            }
-            .frame(width: 190, height: 190)
-            .frame(maxWidth: .infinity)
-            .accessibilityHidden(true)
-
-            Text("专注计时尚未接入。")
-                .font(.subheadline)
-                .foregroundStyle(CampusColors.muted)
-                .frame(maxWidth: .infinity)
-
-            CampusStatusCard(title: "日程待办", message: "日程待办尚未接入。")
-        }
-    }
-}
-
 private struct CampusPage<Content: View>: View {
     let content: Content
 
@@ -351,22 +346,13 @@ private struct CampusPage<Content: View>: View {
     }
 }
 
-private struct CampusStatusCard: View {
-    let title: LocalizedStringKey
-    let message: LocalizedStringKey
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
-            Text(message).font(.subheadline).foregroundStyle(CampusColors.muted)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .campusCard()
-    }
-}
-
 private struct PocketSettings: View {
+    @ObservedObject var timetable: SchoolTimetableStore
+    @AppStorage("pocket.preferredCampus") private var preferred = "唐岛湾"
+    @AppStorage("pocket.todoPlacement") private var placement = "课表"
+    @AppStorage("appearance.style") private var style = "轻量玻璃"
+    @AppStorage("appearance.palette") private var palette = "蓝"
+    @AppStorage("appearance.mode") private var mode = "跟随系统"
     @AppStorage("step1.overlay-install-check") private var updateCheckEnabled = false
 
     private let buildNumber =
@@ -374,6 +360,50 @@ private struct PocketSettings: View {
 
     var body: some View {
         Form {
+            Section("学校服务") {
+                NavigationLink("学校账号") { SchoolAccountSettings(timetable: timetable) }
+            }
+            Section("校园偏好") {
+                Picker("常用校区", selection: $preferred) {
+                    ForEach(["唐岛湾","古镇口"], id: \.self) { Text($0).tag($0) }
+                }
+                Picker("日程待办位置", selection: $placement) {
+                    ForEach(["课表","专注"], id: \.self) { Text($0).tag($0) }
+                }
+            }
+            Section("外观") {
+                Picker("界面风格", selection: $style) {
+                    ForEach(["轻量玻璃", "实色"], id: \.self) { Text($0).tag($0) }
+                }
+                Picker("配色", selection: $palette) {
+                    ForEach(CampusColors.presets, id: \.self) { Text($0).tag($0) }
+                }
+                Picker("深浅色", selection: $mode) {
+                    ForEach(["跟随系统","浅色","深色"], id: \.self) { Text($0).tag($0) }
+                }
+            }
+            Section {
+                NavigationLink("桌面小组件") {
+                    List {
+                        Text("长按 iPhone 主屏幕空白处，轻点“编辑”→“添加小组件”，搜索 UPC Pocket。")
+                        Text("可选今日课表、本周课表、校园卡余额、电量和待办。请先在 App 中同步对应数据。")
+                    }.navigationTitle("桌面小组件")
+                }
+                NavigationLink("校园官方网页") {
+                    List(CampusWebPage.catalog) { page in CampusWebPageRow(page: page) }.navigationTitle("校园官方网页")
+                }
+                NavigationLink("关于 UPC Pocket") {
+                    List {
+                        LabeledContent("iOS 版本", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
+                        LabeledContent("构建号", value: buildNumber)
+                        LabeledContent("移植依据", value: "Android 2.1.0")
+                        ShareLink(item: "UPC Pocket iOS · 构建 " + buildNumber + "\n系统 " + UIDevice.current.systemVersion + "\n设备 " + UIDevice.current.model) {
+                            Label("分享版本与设备诊断信息", systemImage: "square.and.arrow.up")
+                        }
+                        Text("使用 AltServer 安装下一版 IPA，并沿用原签名账号，即可覆盖更新。")
+                    }.navigationTitle("关于 UPC Pocket")
+                }
+            }
             Section("自测") {
                 Text(verbatim: "构建号 \(buildNumber)")
                     .monospacedDigit()
@@ -397,7 +427,19 @@ enum CampusColors {
     static let border = adaptive(0xD6D7DF, 0x34353D)
     static let text = adaptive(0x191A20, 0xE5E3EC)
     static let muted = adaptive(0x4A4B56, 0xC6C5D0)
-    static let accent = adaptive(0x43598E, 0xBACBFF)
+    static let presets = ["蓝", "紫", "青", "绿", "琥珀", "玫红", "石墨"]
+    static func palette(_ name: String) -> Color {
+        switch name {
+        case "紫": return adaptive(0x69518E, 0xD3B8FF)
+        case "青": return adaptive(0x006B72, 0x83D4D8)
+        case "绿": return adaptive(0x326B3E, 0x9BD7A3)
+        case "琥珀": return adaptive(0x805600, 0xF4BD62)
+        case "玫红": return adaptive(0x974469, 0xFEB1D0)
+        case "石墨": return adaptive(0x49505B, 0xC4C6D2)
+        default: return adaptive(0x43598E, 0xBACBFF)
+        }
+    }
+    static var accent: Color { palette(UserDefaults.standard.string(forKey: "appearance.palette") ?? "蓝") }
     static let badge = adaptive(0xDCE2F9, 0x3F465A)
     static let search = adaptive(0xE8E7EF, 0x292B34)
 

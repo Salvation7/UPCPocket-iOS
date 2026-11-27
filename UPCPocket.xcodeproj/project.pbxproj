@@ -11,8 +11,34 @@
 		A10000000000000000000003 /* UPCPocketUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000003 /* UPCPocketUITests.swift */; };
 		A10000000000000000000004 /* LearningPlatformsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000006 /* LearningPlatformsView.swift */; };
 		A10000000000000000000005 /* CampusDirectoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000007 /* CampusDirectoryView.swift */; };
+		A10000000000000000000071 /* CampusSpacesProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000071 /* CampusSpacesProtocol.swift */; };
+		A10000000000000000000070 /* SchoolAccountSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000070 /* SchoolAccountSettings.swift */; };
+		A1000000000000000000004A /* CampusSportsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000004A /* CampusSportsView.swift */; };
+		A10000000000000000000049 /* SchoolCardStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000049 /* SchoolCardStore.swift */; };
+		A10000000000000000000048 /* SchoolCardProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000048 /* SchoolCardProtocol.swift */; };
+		A10000000000000000000047 /* LibrarySeats.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000047 /* LibrarySeats.swift */; };
+		A10000000000000000000046 /* CampusSpaces.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000046 /* CampusSpaces.swift */; };
+		A10000000000000000000045 /* CampusMapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000045 /* CampusMapView.swift */; };
+		A10000000000000000000044 /* CampusMapData.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000044 /* CampusMapData.swift */; };
+		A10000000000000000000043 /* NativePower.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000043 /* NativePower.swift */; };
+		A10000000000000000000042 /* NativeShiguang.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000042 /* NativeShiguang.swift */; };
+		A10000000000000000000041 /* NativePortal.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000041 /* NativePortal.swift */; };
+		A10000000000000000000040 /* CampusOnline.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000040 /* CampusOnline.swift */; };
 		A10000000000000000000006 /* campus_directory.json in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000008 /* campus_directory.json */; };
+		A10000000000000000000061 /* UPC-MCP-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000061 /* UPC-MCP-LICENSE.txt */; };
+		A10000000000000000000060 /* campus_map.json in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000060 /* campus_map.json */; };
 		A10000000000000000000007 /* UPCPocket-Android-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000009 /* UPCPocket-Android-LICENSE.txt */; };
+		A10000000000000000000010 /* SchoolTimetableView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000010 /* SchoolTimetableView.swift */; };
+		A10000000000000000000015 /* SchoolTimetableStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000015 /* SchoolTimetableStore.swift */; };
+		A10000000000000000000016 /* PocketFocusState.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000016 /* PocketFocusState.swift */; };
+		A10000000000000000000011 /* SchoolTimetableProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000011 /* SchoolTimetableProtocol.swift */; };
+		A10000000000000000000012 /* SchoolCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000012 /* SchoolCardView.swift */; };
+		A10000000000000000000013 /* PocketTasks.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000013 /* PocketTasks.swift */; };
+		A10000000000000000000014 /* PocketFocus.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000014 /* PocketFocus.swift */; };
+		D23000000000000000000008 /* PocketWidgetBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = D23000000000000000000004; };
+        D23000000000000000000009 /* PocketWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = D23000000000000000000005; };
+        D2300000000000000000000A /* PocketWidgetBridge.swift in Widget Sources */ = {isa = PBXBuildFile; fileRef = D23000000000000000000004; };
+        D2300000000000000000000B /* PocketWidgets.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = D23000000000000000000002; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -23,7 +49,12 @@
 			remoteGlobalIDString = A60000000000000000000001;
 			remoteInfo = UPCPocket;
 		};
+        D23000000000000000000011 = {isa = PBXContainerItemProxy; containerPortal = A70000000000000000000001; proxyType = 1; remoteGlobalIDString = D23000000000000000000001; remoteInfo = PocketWidgets; };
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+        D2300000000000000000000C /* Embed App Extensions */ = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (D2300000000000000000000B, ); name = "Embed App Extensions"; runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		A20000000000000000000001 /* UPCPocketApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UPCPocketApp.swift; sourceTree = "<group>"; };
@@ -33,19 +64,48 @@
 		A20000000000000000000005 /* UPCPocketUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = UPCPocketUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A20000000000000000000006 /* LearningPlatformsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LearningPlatformsView.swift; sourceTree = "<group>"; };
 		A20000000000000000000007 /* CampusDirectoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CampusDirectoryView.swift; sourceTree = "<group>"; };
+		A20000000000000000000071 /* CampusSpacesProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CampusSpacesProtocol.swift; sourceTree = "<group>"; };
+		A20000000000000000000070 /* SchoolAccountSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SchoolAccountSettings.swift; sourceTree = "<group>"; };
+		A2000000000000000000004A /* CampusSportsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CampusSportsView.swift; sourceTree = "<group>"; };
+		A20000000000000000000049 /* SchoolCardStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SchoolCardStore.swift; sourceTree = "<group>"; };
+		A20000000000000000000048 /* SchoolCardProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SchoolCardProtocol.swift; sourceTree = "<group>"; };
+		A20000000000000000000047 /* LibrarySeats.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibrarySeats.swift; sourceTree = "<group>"; };
+		A20000000000000000000046 /* CampusSpaces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CampusSpaces.swift; sourceTree = "<group>"; };
+		A20000000000000000000045 /* CampusMapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CampusMapView.swift; sourceTree = "<group>"; };
+		A20000000000000000000044 /* CampusMapData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CampusMapData.swift; sourceTree = "<group>"; };
+		A20000000000000000000043 /* NativePower.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePower.swift; sourceTree = "<group>"; };
+		A20000000000000000000042 /* NativeShiguang.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeShiguang.swift; sourceTree = "<group>"; };
+		A20000000000000000000041 /* NativePortal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePortal.swift; sourceTree = "<group>"; };
+		A20000000000000000000040 /* CampusOnline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CampusOnline.swift; sourceTree = "<group>"; };
 		A20000000000000000000008 /* campus_directory.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = campus_directory.json; sourceTree = "<group>"; };
+		A20000000000000000000061 /* UPC-MCP-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = UPC-MCP-LICENSE.txt; sourceTree = "<group>"; };
+		A20000000000000000000060 /* campus_map.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = campus_map.json; sourceTree = "<group>"; };
 		A20000000000000000000009 /* UPCPocket-Android-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "UPCPocket-Android-LICENSE.txt"; sourceTree = "<group>"; };
+		A20000000000000000000010 /* SchoolTimetableView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SchoolTimetableView.swift; sourceTree = "<group>"; };
+		A20000000000000000000015 /* SchoolTimetableStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SchoolTimetableStore.swift; sourceTree = "<group>"; };
+		A20000000000000000000016 /* PocketFocusState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PocketFocusState.swift; sourceTree = "<group>"; };
+		A20000000000000000000011 /* SchoolTimetableProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SchoolTimetableProtocol.swift; sourceTree = "<group>"; };
+		A20000000000000000000012 /* SchoolCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SchoolCardView.swift; sourceTree = "<group>"; };
+		A20000000000000000000013 /* PocketTasks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PocketTasks.swift; sourceTree = "<group>"; };
+		A20000000000000000000014 /* PocketFocus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PocketFocus.swift; sourceTree = "<group>"; };
+		D23000000000000000000004 /* PocketWidgetBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PocketWidgetBridge.swift; sourceTree = "<group>"; };
+        D23000000000000000000002 /* PocketWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PocketWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+        D23000000000000000000005 /* PocketWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PocketWidgets.swift; sourceTree = "<group>"; };
+        D23000000000000000000006 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+        D23000000000000000000007 /* PocketWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = PocketWidgets.entitlements; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		A30000000000000000000001 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		A30000000000000000000002 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+        D2300000000000000000000F = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
 		A40000000000000000000001 = {
 			isa = PBXGroup;
 			children = (
+				D23000000000000000000003 /* WidgetExtension */,
 				A40000000000000000000002 /* UPCPocket */,
 				A40000000000000000000003 /* UPCPocketUITests */,
 				A40000000000000000000004 /* Products */,
@@ -55,10 +115,31 @@
 		A40000000000000000000002 /* UPCPocket */ = {
 			isa = PBXGroup;
 			children = (
+				D23000000000000000000004 /* PocketWidgetBridge.swift */,
 				A20000000000000000000001 /* UPCPocketApp.swift */,
 				A20000000000000000000002 /* ContentView.swift */,
 				A20000000000000000000006 /* LearningPlatformsView.swift */,
 				A20000000000000000000007 /* CampusDirectoryView.swift */,
+				A20000000000000000000071 /* CampusSpacesProtocol.swift */,
+				A20000000000000000000070 /* SchoolAccountSettings.swift */,
+				A2000000000000000000004A /* CampusSportsView.swift */,
+				A20000000000000000000049 /* SchoolCardStore.swift */,
+				A20000000000000000000048 /* SchoolCardProtocol.swift */,
+				A20000000000000000000047 /* LibrarySeats.swift */,
+				A20000000000000000000046 /* CampusSpaces.swift */,
+				A20000000000000000000045 /* CampusMapView.swift */,
+				A20000000000000000000044 /* CampusMapData.swift */,
+				A20000000000000000000043 /* NativePower.swift */,
+				A20000000000000000000042 /* NativeShiguang.swift */,
+				A20000000000000000000041 /* NativePortal.swift */,
+				A20000000000000000000040 /* CampusOnline.swift */,
+				A20000000000000000000010 /* SchoolTimetableView.swift */,
+				A20000000000000000000015 /* SchoolTimetableStore.swift */,
+				A20000000000000000000016 /* PocketFocusState.swift */,
+				A20000000000000000000011 /* SchoolTimetableProtocol.swift */,
+				A20000000000000000000012 /* SchoolCardView.swift */,
+				A20000000000000000000013 /* PocketTasks.swift */,
+				A20000000000000000000014 /* PocketFocus.swift */,
 				A40000000000000000000005 /* Resources */,
 			);
 			path = UPCPocket;
@@ -72,7 +153,7 @@
 		};
 		A40000000000000000000004 /* Products */ = {
 			isa = PBXGroup;
-			children = (A20000000000000000000004 /* UPCPocket.app */, A20000000000000000000005 /* UPCPocketUITests.xctest */);
+			children = (D23000000000000000000002 /* PocketWidgets.appex */, A20000000000000000000004 /* UPCPocket.app */, A20000000000000000000005 /* UPCPocketUITests.xctest */);
 			name = Products;
 			sourceTree = "<group>";
 		};
@@ -80,11 +161,14 @@
 			isa = PBXGroup;
 			children = (
 				A20000000000000000000008 /* campus_directory.json */,
+				A20000000000000000000061 /* UPC-MCP-LICENSE.txt */,
+				A20000000000000000000060 /* campus_map.json */,
 				A20000000000000000000009 /* UPCPocket-Android-LICENSE.txt */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
 		};
+        D23000000000000000000003 /* WidgetExtension */ = {isa = PBXGroup; children = (D23000000000000000000005, D23000000000000000000007, D23000000000000000000006, ); path = WidgetExtension; sourceTree = "<group>"; };
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -95,9 +179,10 @@
 				A50000000000000000000001 /* Sources */,
 				A30000000000000000000001 /* Frameworks */,
 				A50000000000000000000003 /* Resources */,
+				D2300000000000000000000C /* Embed App Extensions */,
 			);
 			buildRules = ();
-			dependencies = ();
+			dependencies = (D23000000000000000000010, );
 			name = UPCPocket;
 			productName = UPCPocket;
 			productReference = A20000000000000000000004 /* UPCPocket.app */;
@@ -118,6 +203,12 @@
 			productReference = A20000000000000000000005 /* UPCPocketUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+        D23000000000000000000001 /* PocketWidgets */ = {
+            isa = PBXNativeTarget; buildConfigurationList = D23000000000000000000012;
+            buildPhases = (D2300000000000000000000D, D2300000000000000000000F, D2300000000000000000000E, ); buildRules = (); dependencies = ();
+            name = PocketWidgets; productName = PocketWidgets; productReference = D23000000000000000000002;
+            productType = "com.apple.product-type.app-extension";
+        };
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -140,7 +231,7 @@
 			productRefGroup = A40000000000000000000004 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
-			targets = (A60000000000000000000001 /* UPCPocket */, A60000000000000000000002 /* UPCPocketUITests */);
+			targets = (D23000000000000000000001 /* PocketWidgets */, A60000000000000000000001 /* UPCPocket */, A60000000000000000000002 /* UPCPocketUITests */);
 		};
 /* End PBXProject section */
 
@@ -150,11 +241,14 @@
 			buildActionMask = 2147483647;
 			files = (
 				A10000000000000000000006 /* campus_directory.json in Resources */,
+				A10000000000000000000061 /* UPC-MCP-LICENSE.txt in Resources */,
+				A10000000000000000000060 /* campus_map.json in Resources */,
 				A10000000000000000000007 /* UPCPocket-Android-LICENSE.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		A50000000000000000000004 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+        D2300000000000000000000E = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -162,10 +256,31 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D23000000000000000000008 /* PocketWidgetBridge.swift in Sources */,
 				A10000000000000000000001 /* UPCPocketApp.swift in Sources */,
 				A10000000000000000000002 /* ContentView.swift in Sources */,
 				A10000000000000000000004 /* LearningPlatformsView.swift in Sources */,
+				A10000000000000000000010 /* SchoolTimetableView.swift in Sources */,
+				A10000000000000000000015 /* SchoolTimetableStore.swift in Sources */,
+				A10000000000000000000016 /* PocketFocusState.swift in Sources */,
+				A10000000000000000000011 /* SchoolTimetableProtocol.swift in Sources */,
+				A10000000000000000000012 /* SchoolCardView.swift in Sources */,
+				A10000000000000000000013 /* PocketTasks.swift in Sources */,
+				A10000000000000000000014 /* PocketFocus.swift in Sources */,
 				A10000000000000000000005 /* CampusDirectoryView.swift in Sources */,
+				A10000000000000000000071 /* CampusSpacesProtocol.swift in Sources */,
+				A10000000000000000000070 /* SchoolAccountSettings.swift in Sources */,
+				A1000000000000000000004A /* CampusSportsView.swift in Sources */,
+				A10000000000000000000049 /* SchoolCardStore.swift in Sources */,
+				A10000000000000000000048 /* SchoolCardProtocol.swift in Sources */,
+				A10000000000000000000047 /* LibrarySeats.swift in Sources */,
+				A10000000000000000000046 /* CampusSpaces.swift in Sources */,
+				A10000000000000000000045 /* CampusMapView.swift in Sources */,
+				A10000000000000000000044 /* CampusMapData.swift in Sources */,
+				A10000000000000000000043 /* NativePower.swift in Sources */,
+				A10000000000000000000042 /* NativeShiguang.swift in Sources */,
+				A10000000000000000000041 /* NativePortal.swift in Sources */,
+				A10000000000000000000040 /* CampusOnline.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -175,6 +290,7 @@
 			files = (A10000000000000000000003 /* UPCPocketUITests.swift in Sources */);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+        D2300000000000000000000D = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (D23000000000000000000009, D2300000000000000000000A, ); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -183,6 +299,7 @@
 			target = A60000000000000000000001 /* UPCPocket */;
 			targetProxy = AA0000000000000000000001 /* PBXContainerItemProxy */;
 		};
+        D23000000000000000000010 = {isa = PBXTargetDependency; target = D23000000000000000000001; targetProxy = D23000000000000000000011; };
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
@@ -214,9 +331,12 @@
 		A90000000000000000000003 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = WidgetExtension/PocketWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = UPCPocket/Info.plist;
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "在校园地图上显示当前位置，提供步行和骑行方向。";
 				INFOPLIST_KEY_CFBundleDisplayName = "UPC Pocket";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -231,9 +351,12 @@
 		A90000000000000000000004 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = WidgetExtension/PocketWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = UPCPocket/Info.plist;
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "在校园地图上显示当前位置，提供步行和骑行方向。";
 				INFOPLIST_KEY_CFBundleDisplayName = "UPC Pocket";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -271,12 +394,53 @@
 			};
 			name = Release;
 		};
+        D23000000000000000000013 /* Debug */ = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                APPLICATION_EXTENSION_API_ONLY = YES;
+                CODE_SIGN_ENTITLEMENTS = WidgetExtension/PocketWidgets.entitlements;
+                CODE_SIGN_STYLE = Automatic;
+                CURRENT_PROJECT_VERSION = 1;
+                GENERATE_INFOPLIST_FILE = NO;
+                INFOPLIST_FILE = WidgetExtension/Info.plist;
+                LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks", );
+                MARKETING_VERSION = 0.1.0;
+                PRODUCT_BUNDLE_IDENTIFIER = org.upcpocket.ios.widgets;
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                SKIP_INSTALL = YES;
+                SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+                SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) POCKET_WIDGET_EXTENSION";
+                TARGETED_DEVICE_FAMILY = "1,2";
+            };
+            name = Debug;
+        };
+        D23000000000000000000014 /* Release */ = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                APPLICATION_EXTENSION_API_ONLY = YES;
+                CODE_SIGN_ENTITLEMENTS = WidgetExtension/PocketWidgets.entitlements;
+                CODE_SIGN_STYLE = Automatic;
+                CURRENT_PROJECT_VERSION = 1;
+                GENERATE_INFOPLIST_FILE = NO;
+                INFOPLIST_FILE = WidgetExtension/Info.plist;
+                LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks", );
+                MARKETING_VERSION = 0.1.0;
+                PRODUCT_BUNDLE_IDENTIFIER = org.upcpocket.ios.widgets;
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                SKIP_INSTALL = YES;
+                SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+                SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) POCKET_WIDGET_EXTENSION";
+                TARGETED_DEVICE_FAMILY = "1,2";
+            };
+            name = Release;
+        };
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
 		A80000000000000000000001 /* Project configurations */ = {isa = XCConfigurationList; buildConfigurations = (A90000000000000000000001 /* Debug */, A90000000000000000000002 /* Release */); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 		A80000000000000000000002 /* App configurations */ = {isa = XCConfigurationList; buildConfigurations = (A90000000000000000000003 /* Debug */, A90000000000000000000004 /* Release */); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 		A80000000000000000000003 /* UI test configurations */ = {isa = XCConfigurationList; buildConfigurations = (A90000000000000000000005 /* Debug */, A90000000000000000000006 /* Release */); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+        D23000000000000000000012 /* Widget configurations */ = {isa = XCConfigurationList; buildConfigurations = (D23000000000000000000013, D23000000000000000000014, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 /* End XCConfigurationList section */
 	};
 	rootObject = A70000000000000000000001 /* Project object */;

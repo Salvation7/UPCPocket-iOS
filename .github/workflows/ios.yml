@@ -4,12 +4,12 @@ on:
   workflow_dispatch:
     inputs:
       first_build_number:
-        description: "First IPA build number (A)"
+        description: "IPA build number"
         required: true
-        default: "1"
+        default: "14"
         type: string
       second_build_number:
-        description: "Second IPA build number (B); leave blank for A + 1"
+        description: "Optional second IPA for an overwrite test"
         required: false
         default: ""
         type: string
@@ -24,7 +24,7 @@ concurrency:
 jobs:
   build-test-package:
     # Standard runner: free compute for public repositories. Image patches can change.
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 40
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
@@ -40,13 +40,13 @@ jobs:
       - name: Build and test on the simulator
         run: bash scripts/build-ios.sh test
 
-      - name: Build two unsigned iPhone IPAs
+      - name: Package iPhone build
         run: bash scripts/build-ios.sh package
 
-      - name: Upload unsigned IPAs and checksums
+      - name: Upload IPAs for re-signing and checksums
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: UPCPocket-unsigned-device-${{ github.run_number }}-${{ github.run_attempt }}
+          name: UPCPocket-device-${{ github.run_number }}-${{ github.run_attempt }}
           path: build/ios/ipa/
           if-no-files-found: error
           compression-level: 0
