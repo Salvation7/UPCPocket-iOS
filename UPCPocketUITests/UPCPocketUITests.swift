@@ -171,6 +171,26 @@ final class UPCPocketUITests: XCTestCase {
     }
 
     @MainActor
+    func testGuzhenkouElectricityStaysOnPowerPage() throws {
+        let app = XCUIApplication()
+        app.open(try XCTUnwrap(URL(string: "upcpocket://widget/power")))
+        let powerPage = app.navigationBars["宿舍电费"]
+        XCTAssertTrue(powerPage.waitForExistence(timeout: 8))
+
+        let guzhenkou = app.segmentedControls.buttons["古镇口"].firstMatch
+        guard tapNavigation(guzhenkou) else { return }
+        let embeddedPage = app.staticTexts["power.guzhenkou.page"]
+        XCTAssertTrue(embeddedPage.waitForExistence(timeout: 5))
+        XCTAssertTrue(powerPage.isHittable)
+
+        let tangdaowan = app.segmentedControls.buttons["唐岛湾"].firstMatch
+        guard tapNavigation(tangdaowan) else { return }
+        XCTAssertTrue(app.buttons["查询剩余电量"].waitForExistence(timeout: 5))
+        XCTAssertFalse(embeddedPage.exists)
+        XCTAssertFalse(app.staticTexts["学校电费页面要求先完成微信授权，当前无法直接查询。"].exists)
+    }
+
+    @MainActor
     func testSchoolServiceEntryPoints() {
         let app = XCUIApplication()
         app.launch()

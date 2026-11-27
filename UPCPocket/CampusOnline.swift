@@ -312,6 +312,7 @@ struct CampusSchoolBrowser: UIViewRepresentable {
     let entry: URL
     let hosts: Set<String>
     let website: WKWebsiteDataStore
+    var signInHosts = CampusServiceEntry.signInHosts
     let onLoad: (URL) -> Void
     let onError: (String) -> Void
 
@@ -342,7 +343,7 @@ struct CampusSchoolBrowser: UIViewRepresentable {
                 return
             }
             guard let host = CampusServiceEntry.httpsHost(url),
-                  owner.hosts.contains(host) || CampusServiceEntry.signInHosts.contains(host) else {
+                  owner.hosts.contains(host) || owner.signInHosts.contains(host) else {
                 decisionHandler(.cancel)
                 owner.onError("学校页面跳转到了其他网站。请从学校入口重新打开。")
                 return
@@ -367,7 +368,9 @@ struct CampusSchoolBrowser: UIViewRepresentable {
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { owner.onError("网页已关闭，请重试。") }
         private func failed(_ error: Error) {
             let ns = error as NSError
-            if ns.code != NSURLErrorCancelled && (ns.domain != "WebKitErrorDomain" || ns.code != 102) {
+            if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorServerCertificateHasBadDate {
+                owner.onError("学校网页的 HTTPS 证书已过期或尚未生效。")
+            } else if ns.code != NSURLErrorCancelled && (ns.domain != "WebKitErrorDomain" || ns.code != 102) {
                 owner.onError("无法连接到学校页面，请检查校园网或已登录的学校 WebVPN 后重试。")
             }
         }
