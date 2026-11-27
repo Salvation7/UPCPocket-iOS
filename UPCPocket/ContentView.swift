@@ -297,6 +297,7 @@ private struct CampusDashboard: View {
             .padding(14)
             .campusCard()
         }
+        .task { card.restore(section: .balance, month: nil) }
     }
 
     private func campusCardAction(_ service: CampusService, title: String) -> some View {

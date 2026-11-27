@@ -246,7 +246,7 @@ private struct TimetableWeekGrid: View {
     }
 }
 
-private struct TimetableLoginSheet: View {
+struct TimetableLoginSheet: View {
     @ObservedObject var store: SchoolTimetableStore
     let id: UUID
     @State private var website = CampusIdentity.website

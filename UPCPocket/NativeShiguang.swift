@@ -155,6 +155,7 @@ struct NativeShiguangView: View {
     @State private var rows: [ActivityRow] = []
     @State private var active: ActivityRow?
     @State private var login = false
+    @State private var official = false
     @State private var busy = false
     @State private var error: String?
     private var selection: String { "\(tab)-\(filter)-\(page)-\(revision)-\(session.generation)" }
@@ -197,18 +198,25 @@ struct NativeShiguangView: View {
                 Button("退出石光", role: .destructive) { rows = []; active = nil; page = 1; session.end() }
             } else { Button("登录石光") { login = true } }
             if session.loggedIn || tab == .all { Button("刷新") { revision = UUID() } }
-            CampusBrowserLink(url: URL(string: "https://dekt.upc.edu.cn/")!) { Label("在学校平台报名或签到", systemImage: "person.crop.circle.badge.checkmark") }
+            Button { official = true } label: { Label("在学校平台报名或签到", systemImage: "person.crop.circle.badge.checkmark") }
         }
         .navigationTitle("石光").navigationBarTitleDisplayMode(.inline)
         .onChange(of: tab) { _,_ in page = 1; rows = []; pages = 0 }
-        .task(id: selection) { await load() }
+        .task(id: selection) {
+            await session.restore(verify: Self.verify)
+            if !Task.isCancelled { await load() }
+        }
         .sheet(isPresented: $login) {
-            CampusServiceSignIn(session: session, entry: URL(string:"https://dekt.upc.edu.cn/")!) { candidate in
-                let data = try await candidate.read("/reportCardMng/reportCardMngFront!jumpReportCardFirstForWeb.action")
-                _ = try await ActivityHTMLReader().decode(data, kind: "summary")
-            }
+            CampusServiceSignIn(session: session, entry: CampusServiceEntry.shiguang, verify: Self.verify)
+        }
+        .sheet(isPresented: $official) {
+            CampusSchoolPage(entry: CampusServiceEntry.shiguangList, title: "石光官方平台")
         }
         .sheet(item: $active) { item in NavigationStack { ActivityDetails(session: session, item: item) } }
+    }
+    private static func verify(_ candidate: CampusReadSession) async throws {
+        let data = try await candidate.read("/reportCardMng/reportCardMngFront!jumpReportCardFirstForWeb.action")
+        _ = try await ActivityHTMLReader().decode(data, kind: "summary")
     }
     private func search() { filter = String(keyword.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40)); page = 1; revision = UUID() }
     private func label(_ row: ActivityRow) -> some View {

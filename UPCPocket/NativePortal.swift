@@ -23,6 +23,21 @@ enum PortalData {
     static func string(_ raw: Any?) -> String {
         (raw as? String ?? (raw as? NSNumber)?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
+    static func formURL(_ raw: Any?) -> URL? {
+        let text = string(raw)
+        guard !text.isEmpty, text.utf8.count <= 4096, !text.contains("\\"),
+              let url = URL(string: text, relativeTo: CampusServiceEntry.forms)?.absoluteURL,
+              CampusServiceEntry.httpsHost(url) == "service.upc.edu.cn",
+              let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.fragment == nil, parts.percentEncodedPath.hasPrefix("/v2/"),
+              !parts.percentEncodedPath.lowercased().contains("%"),
+              (parts.queryItems ?? []).allSatisfy({ item in
+                  ["id", "app_id", "appId", "form_id", "formId"].contains(item.name) &&
+                  item.value.map { !$0.isEmpty && $0.utf8.allSatisfy { (48...57).contains($0) } } == true
+              }) else { return nil }
+        return url
+    }
+
     static func clean(_ raw: Any?) -> String {
         var value = string(raw).replacingOccurrences(of: "(?is)<(script|style)\\b[^>]*>.*?</\\1>", with: "", options: .regularExpression)
         value = value.replacingOccurrences(of: "(?i)</?(p|br|div|li)\\b[^>]*>", with: "\n", options: .regularExpression)
@@ -62,6 +77,7 @@ struct NativePortalView: View {
     @State private var page = 1
     @State private var refreshID = UUID()
     @State private var signIn = false
+    @State private var official = false
     @State private var selected: PortalRow?
     @State private var rows: [PortalRow] = []
     @State private var total = 0
@@ -99,25 +115,29 @@ struct NativePortalView: View {
                 Button("登录 e 站通") { signIn = true }
             }
             Button("刷新") { refreshID = UUID() }
-            CampusBrowserLink(url: URL(string: "https://service.upc.edu.cn/")!) { Label("进入校方平台办理", systemImage: "arrow.up.forward.app") }
+            Button { official = true } label: { Label("进入校方平台办理", systemImage: "arrow.up.forward.app") }
         }
         .navigationTitle("e 站通").navigationBarTitleDisplayMode(.inline)
         .onChange(of: panel) { _, _ in page = 1; rows = []; total = 0 }
-        .task(id: selection) { await load() }
-        .sheet(isPresented: $signIn) {
-            CampusServiceSignIn(session: session, entry: URL(string: "https://service.upc.edu.cn/site/login/cas-login")!)
-            { candidate in
-                let data = try await candidate.read("/site/my-task/todo", query: [
-                    .init(name: "p", value: "1"), .init(name: "page_size", value: "1"), .init(name: "status", value: "1")
-                ])
-                let body = try PortalData.payload(data)
-                let rows = try PortalData.list(body, panel: .todos)
-                guard let count = Int(PortalData.string(body["total"])), count >= rows.count, rows.count <= 1 else {
-                    throw CampusOnlineFailure.changed
-                }
-            }
+        .task(id: selection) {
+            await session.restore(verify: Self.verify)
+            if !Task.isCancelled { await load() }
         }
+        .sheet(isPresented: $signIn) {
+            CampusServiceSignIn(session: session, entry: CampusServiceEntry.forms, verify: Self.verify)
+        }
+        .sheet(isPresented: $official) { CampusSchoolPage(entry: CampusServiceEntry.forms, title: "e 站通") }
         .sheet(item: $selected) { row in NavigationStack { PortalGuide(session: session, item: row) } }
+    }
+    private static func verify(_ candidate: CampusReadSession) async throws {
+        let data = try await candidate.read("/site/my-task/todo", query: [
+            .init(name: "p", value: "1"), .init(name: "page_size", value: "1"), .init(name: "status", value: "1")
+        ])
+        let body = try PortalData.payload(data)
+        let rows = try PortalData.list(body, panel: .todos)
+        guard let count = Int(PortalData.string(body["total"])), count >= rows.count, rows.count <= 1 else {
+            throw CampusOnlineFailure.changed
+        }
     }
     private func rowLabel(_ row: PortalRow) -> some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -154,16 +174,25 @@ private struct PortalGuide: View {
     let item: PortalRow
     @Environment(\.dismiss) var dismiss
     @State var values: [String] = []
-    @State var error: String?
+    @State private var error: String?
+    @State private var apply = false
+    @State private var destination = CampusServiceEntry.forms
     var body: some View {
         List {
-            Text(item.title).font(.headline)
+            Section {
+                Text(item.title).font(.headline)
+                Button { apply = true } label: { Label("前往填写校方表单", systemImage: "square.and.pencil") }
+                    .accessibilityIdentifier("portal.apply")
+            }
             if let error { Text(error) }
             else if values.isEmpty { ProgressView() }
             ForEach(values.indices, id: \.self) { Text(values[$0]).textSelection(.enabled) }
         }
         .navigationTitle("办事指南").navigationBarTitleDisplayMode(.inline)
-        .toolbar { Button("完成") { dismiss() } }
+        .toolbar { Button("返回") { dismiss() } }
+        .sheet(isPresented: $apply) {
+            CampusSchoolPage(entry: destination, title: "校方办理", item: item.title)
+        }
         .task {
             guard let id = item.serviceID else { return }
             do {
@@ -171,6 +200,7 @@ private struct PortalGuide: View {
                 let guide = try PortalData.payload(data)
                 guard Int(PortalData.string(guide["id"])) == id else { throw CampusOnlineFailure.changed }
                 guard PortalData.string(guide["name"]) == item.title else { throw CampusOnlineFailure.changed }
+                destination = PortalData.formURL(guide["url_pc"]) ?? PortalData.formURL(guide["url"]) ?? CampusServiceEntry.forms
                 var fields = [item.note, PortalData.clean(guide["explain"])]
                 if let forms = guide["forms"] as? [Any], !forms.isEmpty { fields.append("办理表单 · \(forms.count) 份") }
                 for node in (guide["start_node"] as? [PortalData.Object] ?? []).prefix(5) {

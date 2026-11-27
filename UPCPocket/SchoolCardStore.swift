@@ -67,7 +67,14 @@ final class SchoolCardStore: ObservableObject {
     @Published private(set) var rechargeRules: SchoolCardProtocol.RechargeRules?
     @Published private(set) var orderMessage: String?
     @Published private(set) var pending: SchoolCardProtocol.PendingRecharge?
-    private(set) var websiteData = WKWebsiteDataStore.nonPersistent()
+    private struct SavedSession: Codable {
+        let token: String
+        let owner: String
+        let expires: Date
+    }
+    private let sessionKey = "card"
+    private var sessionRestoreTried = false
+    var websiteData: WKWebsiteDataStore { CampusIdentity.website }
     private var token: String?
     private var owner: String?
     private var month: Date?
@@ -108,13 +115,29 @@ final class SchoolCardStore: ObservableObject {
         return data
     }
 
+    func restore(section: SchoolCardSection, month: Date?) {
+        guard !authenticated, !busy, !sessionRestoreTried else { return }
+        sessionRestoreTried = true
+        guard let saved = CampusSessionVault.read(SavedSession.self, key: sessionKey),
+              saved.expires > Date(), let token = SchoolCardProtocol.token(saved.token) else { return }
+        connect(token, expectedOwner: saved.owner, expiry: saved.expires, section: section, month: month)
+    }
+
     func login(_ candidate: String, section: SchoolCardSection, month: Date?) {
         logout(renewBrowser: false)
         guard let checked = SchoolCardProtocol.token(candidate) else { message = SchoolCardError.login.localizedDescription; return }
+        connect(checked, expectedOwner: nil, expiry: Date().addingTimeInterval(7 * 86400), section: section, month: month)
+    }
+
+    private func connect(_ checked: String, expectedOwner: String?, expiry: Date, section: SchoolCardSection, month: Date?) {
         run {
             let data = try await self.read(.identity, token: checked)
             let id = try SchoolCardProtocol.owner(data)
             try Task.checkCancellation()
+            if let expectedOwner, id != expectedOwner { throw SchoolCardError.login }
+            if expectedOwner == nil {
+                try CampusSessionVault.save(SavedSession(token: checked, owner: id, expires: expiry), key: self.sessionKey)
+            }
             self.token = checked
             self.owner = id
             self.authenticated = true
@@ -126,6 +149,11 @@ final class SchoolCardStore: ObservableObject {
                 try await self.loadRecharge(token: checked, owner: id)
             } else { try await self.loadBalance(token: checked, owner: id) }
         }
+    }
+
+    func clearVerifiedSession() {
+        logout()
+        Task { await CampusIdentity.clearCardWebsiteData() }
     }
 
     func refreshBalance() {
@@ -295,7 +323,8 @@ final class SchoolCardStore: ObservableObject {
         owner = nil
         balance = nil
         authenticated = false
-        if renewBrowser { websiteData = .nonPersistent() }
+        CampusSessionVault.remove(sessionKey)
+        sessionRestoreTried = renewBrowser
         rechargeRules = nil
         pending = nil
         orderMessage = nil
@@ -312,7 +341,8 @@ final class SchoolCardStore: ObservableObject {
             do { try Task.checkCancellation(); try await action() }
             catch {
                 guard generation == id, !Task.isCancelled else { return }
-                if case SchoolCardError.login = error { logout() }
+                if case SchoolCardError.login = error { logout(renewBrowser: false) }
+                else if !authenticated { sessionRestoreTried = false }
                 message = ((error as? SchoolCardError) ?? .connection).localizedDescription
             }
         }

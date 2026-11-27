@@ -30,6 +30,7 @@ struct SchoolCardView: View {
     @State private var wechatMissing = false
     @State private var leftForPayment = false
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     init(section: SchoolCardSection = .balance) { self.section = section }
 
@@ -44,9 +45,9 @@ struct SchoolCardView: View {
                 if let message = store.message { Text(message).foregroundStyle(.secondary) }
                 Section {
                     if store.authenticated {
-                        Button("退出校园卡账号", role: .destructive) { store.logout() }
+                        Button("退出校园卡账号", role: .destructive) { store.clearVerifiedSession() }
                     } else {
-                        Button { store.logout(); sheet = .login } label: { Label("登录本人校园卡", systemImage: "person.crop.circle") }
+                        Button { sheet = .login } label: { Label("登录本人校园卡", systemImage: "person.crop.circle") }
                             .accessibilityIdentifier("school-card.open")
                             .disabled(store.busy)
                     }
@@ -74,7 +75,10 @@ struct SchoolCardView: View {
             .onDisappear { if mode == .recharge { store.checkOrder() } }
         }
         .onAppear {
-            guard store.authenticated else { return }
+            guard store.authenticated else {
+                store.restore(section: section, month: monthly ? month : nil)
+                return
+            }
             if section == .history { store.history(month: monthly ? month : nil) }
             if section == .balance { store.refreshBalance() }
             if section == .recharge { store.prepareRecharge() }
@@ -144,13 +148,18 @@ struct SchoolCardView: View {
     @ViewBuilder private var rechargeSection: some View {
         if let rules = store.rechargeRules, store.authenticated, store.pending == nil {
             Section {
-                if !rules.presets.isEmpty {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 74))]) {
-                        ForEach(rules.presets, id: \.self) { value in
-                            Button(SchoolCardProtocol.money(value)) {
+                let presets = SchoolCardProtocol.displayedRechargeAmounts(rules)
+                if !presets.isEmpty {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: typeSize.isAccessibilitySize ? 1 : 3)) {
+                        ForEach(presets, id: \.self) { value in
+                            let label = value.isMultiple(of: 100) ? "¥\(value / 100)" : SchoolCardProtocol.money(value)
+                            Button {
                                 amount = String(SchoolCardProtocol.money(value).dropFirst())
-                            }
-                            .buttonStyle(.bordered)
+                            } label: {
+                                Text(label).lineLimit(1).minimumScaleFactor(0.75).monospacedDigit()
+                                    .frame(maxWidth: .infinity, minHeight: 32)
+                            }.buttonStyle(.bordered)
+                                .accessibilityAddTraits(rules.amount(amount) == value ? .isSelected : [])
                         }
                     }
                 }
@@ -162,7 +171,11 @@ struct SchoolCardView: View {
                     confirmCheckout = true
                 } label: {
                     let label = rules.amount(amount).map(SchoolCardProtocol.money) ?? ""
-                    Label("前往校方确认充值 " + label, systemImage: "creditcard")
+                    Label {
+                        Text(label.isEmpty ? "前往校方确认充值" : "前往校方确认充值 " + label)
+                    } icon: {
+                        Image(systemName: "creditcard").frame(width: 22)
+                    }
                 }
                 .disabled(store.busy || rules.amount(amount) == nil)
                 .accessibilityIdentifier("school-card.recharge.open")
@@ -251,6 +264,7 @@ private struct CardPortalSheet: View {
     @State private var payment: (url: URL, schoolOrder: URL)?
     @State private var confirmPayment = false
     @State private var fillAttempt = 0
+    @State private var openCheckout = 0
 
     var body: some View {
         NavigationStack {
@@ -266,7 +280,7 @@ private struct CardPortalSheet: View {
                         }
                     }
                 } else {
-                    CardWebView(mode: mode, websiteData: websiteData, amount: amount, fillAttempt: fillAttempt,
+                    CardWebView(mode: mode, websiteData: websiteData, amount: amount, fillAttempt: fillAttempt, openCheckout: openCheckout,
                                 onOrder: onOrder, readAttempt: readAttempt, host: $host, loading: $loading,
                                 error: $error, notice: $notice, onToken: onToken) { url, order in
                         payment = (url, order)
@@ -278,7 +292,10 @@ private struct CardPortalSheet: View {
                     HStack {
                         Text("已选 " + SchoolCardProtocol.money(amount))
                         Spacer()
-                        Button("填入校方充值页") { fillAttempt += 1 }
+                        Menu("充值操作") {
+                            Button("打开充值表单") { openCheckout += 1 }
+                            Button("填入所选金额") { fillAttempt += 1 }
+                        }
                             .disabled(host != SchoolCardProtocol.host)
                     }.padding(.horizontal).padding(.vertical, 6)
                 }
@@ -298,7 +315,7 @@ private struct CardPortalSheet: View {
             .alert("前往微信确认付款？", isPresented: $confirmPayment) {
                 Button("取消", role: .cancel) { payment = nil }
                 Button("打开微信") {
-                    guard let handoff = payment, onOrder(handoff.schoolOrder) else {
+                    guard let handoff = payment, mode == .portal || onOrder(handoff.schoolOrder) else {
                         payment = nil
                         notice = "本次充值状态已改变，请关闭页面后核对订单。"
                         return
@@ -319,6 +336,7 @@ private struct CardWebView: UIViewRepresentable {
     let websiteData: WKWebsiteDataStore
     let amount: Int64?
     let fillAttempt: Int
+    let openCheckout: Int
     let onOrder: (URL) -> Bool
     let readAttempt: Int
     @Binding var host: String
@@ -342,6 +360,10 @@ private struct CardWebView: UIViewRepresentable {
     func updateUIView(_ view: WKWebView, context: Context) {
         let coordinator = context.coordinator
         coordinator.parent = self
+        if coordinator.openedCheckout != openCheckout {
+            coordinator.openedCheckout = openCheckout
+            view.load(URLRequest(url: SchoolCardProtocol.rechargePage))
+        }
         if coordinator.attempt != readAttempt {
             coordinator.attempt = readAttempt
             Task { @MainActor in await coordinator.finish(view, manual: true) }
@@ -362,6 +384,7 @@ private struct CardWebView: UIViewRepresentable {
         var parent: CardWebView
         var attempt = 0
         var fillAttempt = 0
+        var openedCheckout = 0
         var ended = false
         private var offeredPayment = false
         private var cashierOrder: URL?
@@ -433,35 +456,31 @@ private struct CardWebView: UIViewRepresentable {
 
         private func allowed(_ url: URL) -> Bool {
             guard let host = SchoolCardProtocol.secureHost(url) else { return false }
-            if [SchoolCardProtocol.host, "cas.upc.edu.cn", "i.upc.edu.cn"].contains(host) { return true }
-            return parent.mode == .recharge && SchoolCardProtocol.tenpay(url)
+            if (host == SchoolCardProtocol.host || CampusServiceEntry.signInHosts.contains(host)) { return true }
+            return parent.mode != .login && SchoolCardProtocol.tenpay(url)
         }
 
         func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
             guard !ended, let url = action.request.url else { decisionHandler(.cancel); return }
             let main = action.targetFrame?.isMainFrame == true
-            if parent.mode != .recharge, main, action.request.httpMethod == "GET", var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
-               parts.scheme == "http", parts.host?.lowercased() == SchoolCardProtocol.host, parts.user == nil,
-               parts.password == nil, parts.port == nil || parts.port == 80,
-               parts.percentEncodedPath == "/berserker-auth/cas/login/wislearn" {
+            if main, action.request.httpMethod == "GET", let secure = SchoolCardProtocol.secureLoginCallback(url),
+               cashierOrder == nil {
                 decisionHandler(.cancel)
-                parts.scheme = "https"
-                parts.port = nil
-                if let secure = parts.url { view.load(URLRequest(url: secure)) }
+                view.load(URLRequest(url: secure))
                 return
             }
-            if parent.mode == .recharge, (main || action.targetFrame == nil),
+            if parent.mode != .login, (main || action.targetFrame == nil),
                action.sourceFrame.isMainFrame, let origin = action.sourceFrame.request.url, SchoolCardProtocol.tenpay(origin),
                SchoolCardProtocol.wechatPayment(url) {
                 decisionHandler(.cancel)
-                if !offeredPayment, let cashierOrder, parent.onOrder(cashierOrder) {
+                if !offeredPayment, let cashierOrder, parent.mode == .portal || parent.onOrder(cashierOrder) {
                     offeredPayment = true
                     parent.onPayment(url, cashierOrder)
                 }
                 return
             }
-            if parent.mode == .recharge, main, action.request.httpMethod == "GET", url.scheme == "http",
+            if parent.mode != .login, main, action.request.httpMethod == "GET", url.scheme == "http",
                let secure = SchoolCardProtocol.securePaymentCallback(url) {
                 decisionHandler(.cancel)
                 view.load(URLRequest(url: secure))
@@ -475,15 +494,18 @@ private struct CardWebView: UIViewRepresentable {
             if parent.mode == .login, main, action.request.httpMethod == "GET", let token = SchoolCardProtocol.resultToken(url) {
                 callbackToken = token
             }
-            if parent.mode == .recharge, main || action.targetFrame == nil {
-                guard SchoolCardProtocol.checkoutPage(url), action.sourceFrame.isMainFrame else {
+            if parent.mode != .login, main || action.targetFrame == nil {
+                if parent.mode == .recharge && !SchoolCardProtocol.checkoutPage(url) &&
+                    !(cashierOrder == nil && SchoolCardProtocol.accountTransit(url)) {
                     decisionHandler(.cancel)
-                    parent.error = "充值页面已跳转到其他业务或登录页。请关闭后重新核对校园卡账号和订单。"
+                    parent.error = "校方充值页重定向到未识别的页面。请关闭后从校园卡首页进入充值。"
                     return
                 }
                 if SchoolCardProtocol.tenpay(url) {
                     let fromCashier = action.sourceFrame.request.url.map(SchoolCardProtocol.tenpay) == true
-                    if let callback = SchoolCardProtocol.cashierOrder(url), parent.onOrder(callback) {
+                    let fromCard = action.sourceFrame.request.url.flatMap(SchoolCardProtocol.secureHost) == SchoolCardProtocol.host
+                    if let callback = SchoolCardProtocol.cashierOrder(url), fromCard,
+                       parent.mode == .portal || parent.onOrder(callback) {
                         cashierOrder = callback
                     } else if cashierOrder == nil || !fromCashier ||
                         URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains(where: { $0.name == "redirect_url" }) == true {
@@ -491,7 +513,7 @@ private struct CardWebView: UIViewRepresentable {
                         parent.error = "无法核对收银台对应的校方订单。请先查询本次充值记录。"
                         return
                     }
-                } else if SchoolCardProtocol.orderID(url) != nil, !parent.onOrder(url) {
+                } else if parent.mode == .recharge, SchoolCardProtocol.orderID(url) != nil, !parent.onOrder(url) {
                     decisionHandler(.cancel)
                     parent.error = "该订单与本次充值不一致。请关闭页面后核对校方记录。"
                     return
@@ -511,7 +533,8 @@ private struct CardWebView: UIViewRepresentable {
                      decisionHandler: @escaping @MainActor @Sendable (WKNavigationResponsePolicy) -> Void) {
             if response.isForMainFrame {
                 guard let http = response.response as? HTTPURLResponse, let url = http.url, allowed(url), http.statusCode < 400,
-                      parent.mode != .recharge || SchoolCardProtocol.checkoutPage(url)
+                      parent.mode != .recharge || SchoolCardProtocol.checkoutPage(url) ||
+                        (cashierOrder == nil && SchoolCardProtocol.accountTransit(url))
                 else { decisionHandler(.cancel); parent.error = "学校页面暂不可用，请检查校园网络后重试。"; return }
             }
             decisionHandler(.allow)

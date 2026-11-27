@@ -8,6 +8,8 @@ private struct ElectricityReading: Codable {
     let date: Date
 }
 
+private let tangdaowanPowerPage = URL(string: "http://dfcz.upc.edu.cn/ShiYou/Default.aspx")!
+
 struct NativePowerView: View {
     @AppStorage("pocket.preferredCampus") private var preferred = "唐岛湾"
     @AppStorage("power.lastReading") private var stored = Data()
@@ -55,13 +57,35 @@ private struct PowerQuerySheet: View {
     @StateObject private var model = PowerMeter()
     @State private var room = ""
     @State private var building = ""
+    @State private var copied = false
+    @State private var wechatUnavailable = false
     var body: some View {
         NavigationStack {
             VStack {
                 if model.buildings.isEmpty || model.requiresSchoolUI {
                     if let error = model.message { Text(error).font(.footnote).padding(.horizontal) }
-                    PowerBrowser(meter:model)
-                    Button("打开微信查看学校电费服务") { if let url = URL(string:"weixin://") { openURL(url) } }
+                    if model.wechatRequired {
+                        List {
+                            Section("学校要求在微信内查询") {
+                                Text("把学校链接发给微信「文件传输助手」，再在微信里点开链接，选择自己的楼栋和房号。")
+                                ShareLink(item: tangdaowanPowerPage) {
+                                    Label("分享学校电费查询链接", systemImage: "square.and.arrow.up")
+                                }
+                                Button("复制查询链接并打开微信") {
+                                    UIPasteboard.general.url = tangdaowanPowerPage
+                                    copied = true
+                                    if let url = URL(string: "weixin://") { openURL(url) { wechatUnavailable = !$0 } }
+                                }
+                                if copied { Text(wechatUnavailable ? "链接已复制。请手动打开微信。" : "链接已复制，可粘贴到「文件传输助手」。").font(.footnote) }
+                            }
+                        }
+                    } else {
+                        PowerBrowser(meter: model)
+                        if model.message != nil {
+                            Button("重试学校查询页") { model.start(reload: true) }
+                            ShareLink(item: tangdaowanPowerPage) { Label("分享学校查询链接到微信", systemImage: "square.and.arrow.up") }
+                        }
+                    }
                 } else {
                     Form {
                         Picker("楼号", selection:$building) {
@@ -94,10 +118,11 @@ private final class PowerMeter: NSObject, ObservableObject, WKNavigationDelegate
     @Published var message: String?
     @Published var working = false
     @Published var requiresSchoolUI = false
+    @Published var wechatRequired = false
     @Published var reading: ElectricityReading?
     var onRead: ((ElectricityReading) -> Void)?
     private var selection: (building:String, room:String)?
-    private let entry = URL(string:"http://dfcz.upc.edu.cn/ShiYou/Default.aspx")!
+    private let entry = tangdaowanPowerPage
     override init() {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
@@ -105,7 +130,12 @@ private final class PowerMeter: NSObject, ObservableObject, WKNavigationDelegate
         super.init()
         browser.navigationDelegate = self
     }
-    func start() { if browser.url == nil { browser.load(URLRequest(url:entry, timeoutInterval:25)) } }
+    func start(reload: Bool = false) {
+        if reload || browser.url == nil {
+            message = nil
+            browser.load(URLRequest(url: entry, timeoutInterval: 25))
+        }
+    }
     func stop() { browser.stopLoading(); selection = nil }
     private func official(_ url: URL?) -> Bool {
         guard let url else { return false }
@@ -131,7 +161,10 @@ private final class PowerMeter: NSObject, ObservableObject, WKNavigationDelegate
         }
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard official(webView.url) else { requiresSchoolUI = true; working = false; return }
+        guard official(webView.url) else {
+            wechatRequired = webView.url?.host == "open.weixin.qq.com"
+            requiresSchoolUI = true; working = false; return
+        }
         Task {
             do {
                 let result = try await browser.callAsyncJavaScript(#"""
@@ -140,9 +173,13 @@ private final class PowerMeter: NSObject, ObservableObject, WKNavigationDelegate
                     const cells = Array.from(document.querySelectorAll("#yongdianGrid td")).map(n=>n.textContent.trim());
                     const n = cells.findIndex(s=>s.includes("当前剩余电量"));
                     const ids = n < 0 ? [] : cells.slice(n+2).filter(Boolean);
-                    return {buildings:opts, amount:n>=0?cells[n+1]:"", room:ids[1]||"", ambiguous:!!document.querySelector("#yonghuGridView")};
+                    return {wechat: /请在微信客户端打开链接/.test(document.body?.innerText || ""),
+                            buildings:opts, amount:n>=0?cells[n+1]:"", room:ids[1]||"", ambiguous:!!document.querySelector("#yonghuGridView")};
                     """#,arguments:[:],in:nil,contentWorld:.defaultClient)
                 guard let body = result as? [String:Any], official(webView.url) else { return }
+                if body["wechat"] as? Bool == true {
+                    wechatRequired = true; requiresSchoolUI = true; working = false; return
+                }
                 let options = body["buildings"] as? [String] ?? []
                 if !options.isEmpty { buildings = options }
                 requiresSchoolUI = buildings.isEmpty

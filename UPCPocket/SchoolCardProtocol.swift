@@ -341,6 +341,30 @@ enum SchoolCardProtocol {
             URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath == "/cgi-bin/mmpayweb-bin/checkmweb"
     }
 
+    static func accountTransit(_ url: URL) -> Bool {
+        guard let host = secureHost(url), let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return false }
+        if host == "cas.upc.edu.cn" { return parts.percentEncodedPath.hasPrefix("/cas/") }
+        guard host == self.host else { return false }
+        return ["/berserker-auth/cas/redirect/wislearn", "/berserker-auth/cas/login/wislearn",
+                "/plat", "/plat/", "/plat/index.html"].contains(parts.percentEncodedPath)
+    }
+
+    static func secureLoginCallback(_ url: URL) -> URL? {
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme == "http", parts.host?.lowercased() == host, parts.user == nil, parts.password == nil,
+              parts.port == nil || parts.port == 80, parts.percentEncodedPath == "/berserker-auth/cas/login/wislearn",
+              parts.fragment == nil else { return nil }
+        parts.scheme = "https"
+        parts.port = nil
+        return parts.url
+    }
+
+    static func displayedRechargeAmounts(_ rules: RechargeRules) -> [Int64] {
+        var amounts = rules.presets
+        if rules.amount("30") == 3000, !amounts.contains(3000) { amounts.append(3000) }
+        return amounts.sorted()
+    }
+
     static func checkoutPage(_ url: URL) -> Bool {
         if tenpay(url) { return true }
         guard secureHost(url) == host, let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return false }
