@@ -369,7 +369,7 @@ enum SchoolCardProtocol {
         if tenpay(url) { return true }
         guard secureHost(url) == host, let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return false }
         switch parts.percentEncodedPath {
-        case "/campus-card/", "/campus-card/index.html":
+        case "/campus-card", "/campus-card/", "/campus-card/index.html":
             let names = (parts.queryItems ?? []).filter { $0.name == "name" }
             return names.count == 1 && names.first?.value == "cardRecharge"
         case "/charge/order/thirdOrder", "/blade-pay/pay", "/payment", "/payment/", "/payment/index", "/payment/result":
@@ -377,6 +377,23 @@ enum SchoolCardProtocol {
         default:
             return false
         }
+    }
+
+    static func navigationRoute(_ url: URL) -> String? {
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let scheme = parts.scheme, ["http", "https"].contains(scheme),
+              let domain = parts.host?.lowercased(), domain.utf8.count <= 253,
+              domain.range(of: #"^[a-z0-9.-]+$"#, options: .regularExpression) != nil else { return nil }
+
+        let schoolHosts = [host, "cas.upc.edu.cn", "i.upc.edu.cn", "portal.upc.edu.cn", "wx.tenpay.com"]
+        guard schoolHosts.contains(domain) else { return "\(scheme)://\(domain)" }
+        let segments = parts.percentEncodedPath.split(separator: "/")
+        let sanitized = segments.prefix(6).map { segment in
+            let name = String(segment)
+            return name.range(of: #"^[A-Za-z][A-Za-z._!\-]{0,23}$"#, options: .regularExpression) != nil ? name : "…"
+        }.joined(separator: "/")
+        let suffix = segments.count > 6 ? "/…" : ""
+        return "\(scheme)://\(domain)/\(sanitized)\(suffix)"
     }
 
     static func cashierOrder(_ url: URL) -> URL? {

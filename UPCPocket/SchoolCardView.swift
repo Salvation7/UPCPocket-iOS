@@ -257,6 +257,7 @@ private struct CardPortalSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @State private var error: String?
+    @State private var diagnostic: String?
     @State private var loading = true
     @State private var host = SchoolCardProtocol.host
     @State private var readAttempt = 0
@@ -272,17 +273,36 @@ private struct CardPortalSheet: View {
                 if let error {
                     ContentUnavailableView {
                         Label("校园卡页面未能打开", systemImage: "wifi.exclamationmark")
-                    } description: { Text(error) } actions: {
+                    } description: {
+                        VStack(spacing: 8) {
+                            Text(error)
+                            if let diagnostic {
+                                Text(verbatim: diagnostic)
+                                    .font(.caption.monospaced())
+                                    .textSelection(.enabled)
+                            }
+                        }
+                    } actions: {
+                        if let diagnostic {
+                            ShareLink(item: diagnostic) {
+                                Label("分享跳转诊断", systemImage: "square.and.arrow.up")
+                            }
+                        }
                         if mode == .recharge {
                             Button("关闭并核对充值") { dismiss() }
                         } else {
-                            Button("重新打开") { self.error = nil; loading = true; host = SchoolCardProtocol.host }
+                            Button("重新打开") {
+                                self.error = nil
+                                diagnostic = nil
+                                loading = true
+                                host = SchoolCardProtocol.host
+                            }
                         }
                     }
                 } else {
                     CardWebView(mode: mode, websiteData: websiteData, amount: amount, fillAttempt: fillAttempt, openCheckout: openCheckout,
                                 onOrder: onOrder, readAttempt: readAttempt, host: $host, loading: $loading,
-                                error: $error, notice: $notice, onToken: onToken) { url, order in
+                                error: $error, diagnostic: $diagnostic, notice: $notice, onToken: onToken) { url, order in
                         payment = (url, order)
                         confirmPayment = true
                     }
@@ -296,7 +316,7 @@ private struct CardPortalSheet: View {
                             Button("打开充值表单") { openCheckout += 1 }
                             Button("填入所选金额") { fillAttempt += 1 }
                         }
-                            .disabled(host != SchoolCardProtocol.host)
+                            .disabled(error != nil || host != SchoolCardProtocol.host)
                     }.padding(.horizontal).padding(.vertical, 6)
                 }
                 if let notice { Text(notice).font(.footnote).padding(8) }
@@ -342,6 +362,7 @@ private struct CardWebView: UIViewRepresentable {
     @Binding var host: String
     @Binding var loading: Bool
     @Binding var error: String?
+    @Binding var diagnostic: String?
     @Binding var notice: String?
     let onToken: (String) -> Void
     let onPayment: (URL, URL) -> Void
@@ -460,6 +481,18 @@ private struct CardWebView: UIViewRepresentable {
             return parent.mode != .login && SchoolCardProtocol.tenpay(url)
         }
 
+        private func report(_ message: String, stage: String, url: URL?, previous: URL? = nil) {
+            guard parent.error == nil else { return }
+            let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "未知"
+            let source = previous.flatMap(SchoolCardProtocol.navigationRoute)
+            let destination = url.flatMap(SchoolCardProtocol.navigationRoute)
+            parent.diagnostic = ["UPC Pocket · 构建 \(build)", stage,
+                                 source.map { "来源 \($0)" },
+                                 destination.map { "目标 \($0)" }].compactMap { $0 }.joined(separator: "\n")
+            parent.loading = false
+            parent.error = message
+        }
+
         func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
             guard !ended, let url = action.request.url else { decisionHandler(.cancel); return }
@@ -488,7 +521,10 @@ private struct CardWebView: UIViewRepresentable {
             }
             guard allowed(url) else {
                 decisionHandler(.cancel)
-                if main { parent.error = "该跳转超出校园卡服务范围。若已提交充值，请先核对订单状态。" }
+                if main || action.targetFrame == nil {
+                    report("该跳转超出校园卡服务范围。若已提交充值，请先核对订单状态。",
+                           stage: "跳转 · 域名或协议不匹配", url: url, previous: view.url)
+                }
                 return
             }
             if parent.mode == .login, main, action.request.httpMethod == "GET", let token = SchoolCardProtocol.resultToken(url) {
@@ -498,7 +534,8 @@ private struct CardWebView: UIViewRepresentable {
                 if parent.mode == .recharge && !SchoolCardProtocol.checkoutPage(url) &&
                     !(cashierOrder == nil && SchoolCardProtocol.accountTransit(url)) {
                     decisionHandler(.cancel)
-                    parent.error = "校方充值页重定向到未识别的页面。请关闭后从校园卡首页进入充值。"
+                    report("校方充值页重定向到了未识别的页面。若已提交充值，请先核对订单状态。",
+                           stage: "跳转 · 充值路径不匹配", url: url, previous: view.url)
                     return
                 }
                 if SchoolCardProtocol.tenpay(url) {
@@ -510,12 +547,14 @@ private struct CardWebView: UIViewRepresentable {
                     } else if cashierOrder == nil || !fromCashier ||
                         URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains(where: { $0.name == "redirect_url" }) == true {
                         decisionHandler(.cancel)
-                        parent.error = "无法核对收银台对应的校方订单。请先查询本次充值记录。"
+                        report("无法核对收银台对应的校方订单。请先查询本次充值记录。",
+                               stage: "跳转 · 无法关联收银台订单", url: url, previous: view.url)
                         return
                     }
                 } else if parent.mode == .recharge, SchoolCardProtocol.orderID(url) != nil, !parent.onOrder(url) {
                     decisionHandler(.cancel)
-                    parent.error = "该订单与本次充值不一致。请关闭页面后核对校方记录。"
+                    report("该订单与本次充值不一致。请关闭页面后核对校方记录。",
+                           stage: "跳转 · 回跳订单待核对", url: url, previous: view.url)
                     return
                 }
             }
@@ -532,10 +571,19 @@ private struct CardWebView: UIViewRepresentable {
         func webView(_ view: WKWebView, decidePolicyFor response: WKNavigationResponse,
                      decisionHandler: @escaping @MainActor @Sendable (WKNavigationResponsePolicy) -> Void) {
             if response.isForMainFrame {
-                guard let http = response.response as? HTTPURLResponse, let url = http.url, allowed(url), http.statusCode < 400,
+                guard let http = response.response as? HTTPURLResponse, let url = http.url else {
+                    decisionHandler(.cancel)
+                    report("学校页面未返回可显示的响应。", stage: "页面响应 · 格式未知", url: response.response.url, previous: view.url)
+                    return
+                }
+                guard allowed(url), http.statusCode < 400,
                       parent.mode != .recharge || SchoolCardProtocol.checkoutPage(url) ||
-                        (cashierOrder == nil && SchoolCardProtocol.accountTransit(url))
-                else { decisionHandler(.cancel); parent.error = "学校页面暂不可用，请检查校园网络后重试。"; return }
+                        (cashierOrder == nil && SchoolCardProtocol.accountTransit(url)) else {
+                    decisionHandler(.cancel)
+                    report("学校页面暂不可用。若已提交充值，请先核对订单状态。",
+                           stage: "页面响应 · HTTP \(http.statusCode)", url: url, previous: view.url)
+                    return
+                }
             }
             decisionHandler(.allow)
         }
@@ -557,7 +605,8 @@ private struct CardWebView: UIViewRepresentable {
             let ns = error as NSError
             if ended || (ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled)
                 || (ns.domain == "WebKitErrorDomain" && ns.code == 102) { return }
-            parent.error = "请检查校园网络连接后重试。若已提交充值，请先核对订单状态。"
+            report("请检查校园网络连接后重试。若已提交充值，请先核对订单状态。",
+                   stage: "网络加载失败 · \(ns.code)", url: nil)
         }
     }
 }

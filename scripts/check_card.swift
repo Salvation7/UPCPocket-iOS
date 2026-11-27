@@ -42,6 +42,14 @@ enum CardFixture {
         precondition(SchoolCardProtocol.secureLoginCallback(loginCallback)?.scheme == "https")
         precondition(SchoolCardProtocol.secureLoginCallback(URL(string: "http://not-school.test/berserker-auth/cas/login/wislearn")!) == nil)
         precondition(!SchoolCardProtocol.accountTransit(URL(string: "https://mb-xyk.upc.edu.cn/campus-card/?name=other")!))
+        let noSlash = URL(string: "https://mb-xyk.upc.edu.cn/campus-card?name=cardRecharge")!
+        precondition(SchoolCardProtocol.checkoutPage(noSlash))
+        precondition(!SchoolCardProtocol.checkoutPage(URL(string: noSlash.absoluteString + "&name=other")!))
+        let withSecrets = URL(string: "https://fixture:private@mb-xyk.upc.edu.cn/campus-card/2026112500000001?ticket=private#secret")!
+        precondition(SchoolCardProtocol.navigationRoute(withSecrets) == "https://mb-xyk.upc.edu.cn/campus-card/…")
+        let external = URL(string: "https://cashier.invalid/anything?token=private")!
+        precondition(SchoolCardProtocol.navigationRoute(external) == "https://cashier.invalid")
+        precondition(SchoolCardProtocol.navigationRoute(URL(string: "weixin://wap/pay?token=private")!) == nil)
         for value: Any in [true, -1, "10.005", ["a"], "3e1"] { rejects { _ = try rules(value, 100) } }
         rejects { _ = try rules(100, 10) }
         rejects { _ = try rules(1, 20, mode: "1", presets: "30,40") }
