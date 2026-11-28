@@ -263,7 +263,7 @@ private struct CardPortalSheet: View {
     @State private var readAttempt = 0
     @State private var notice: String?
     @State private var payment: (url: URL, schoolOrder: URL)?
-    @State private var confirmPayment = false
+    @State private var openingPayment = false
     @State private var fillAttempt = 0
     @State private var openCheckout = 0
 
@@ -302,10 +302,7 @@ private struct CardPortalSheet: View {
                 } else {
                     CardWebView(mode: mode, websiteData: websiteData, amount: amount, fillAttempt: fillAttempt, openCheckout: openCheckout,
                                 onOrder: onOrder, readAttempt: readAttempt, host: $host, loading: $loading,
-                                error: $error, diagnostic: $diagnostic, notice: $notice, onToken: onToken) { url, order in
-                        payment = (url, order)
-                        confirmPayment = true
-                    }
+                                error: $error, diagnostic: $diagnostic, notice: $notice, onToken: onToken, onPayment: { payment = $0 })
                     .overlay { if loading { ProgressView().padding().background(.regularMaterial, in: Capsule()).allowsHitTesting(false) } }
                 }
                 if mode == .recharge, let amount {
@@ -318,6 +315,12 @@ private struct CardPortalSheet: View {
                         }
                             .disabled(error != nil || host != SchoolCardProtocol.host)
                     }.padding(.horizontal).padding(.vertical, 6)
+                }
+                if payment != nil, error == nil {
+                    Button("进入微信付款", systemImage: "arrow.up.right.square", action: openPayment)
+                        .buttonStyle(.borderedProminent)
+                        .padding(.vertical, 8)
+                        .disabled(openingPayment)
                 }
                 if let notice { Text(notice).font(.footnote).padding(8) }
             }
@@ -332,21 +335,24 @@ private struct CardPortalSheet: View {
                     }
                 }
             }
-            .alert("前往微信确认付款？", isPresented: $confirmPayment) {
-                Button("取消", role: .cancel) { payment = nil }
-                Button("打开微信") {
-                    guard let handoff = payment, mode == .portal || onOrder(handoff.schoolOrder) else {
-                        payment = nil
-                        notice = "本次充值状态已改变，请关闭页面后核对订单。"
-                        return
-                    }
-                    payment = nil
-                    openURL(handoff.url) { accepted in
-                        if accepted { onPaymentOpened() }
-                        notice = accepted ? "请返回校方订单记录核对本次充值结果。" : "未能打开微信。请先查看校方订单状态。"
-                    }
-                }
-            } message: { Text("请以学校和微信收银台显示的收款方及金额为准。") }
+        }
+    }
+
+    private func openPayment() {
+        guard !openingPayment else { return }
+        guard let handoff = payment, mode == .portal || onOrder(handoff.schoolOrder) else {
+            payment = nil
+            notice = "本次充值状态已改变，请关闭页面后核对订单。"
+            return
+        }
+        openingPayment = true
+        openURL(handoff.url) { accepted in
+            openingPayment = false
+            if accepted {
+                payment = nil
+                onPaymentOpened()
+            }
+            notice = accepted ? "请返回校方订单记录核对本次充值结果。" : "未能打开微信。请先查看校方订单状态。"
         }
     }
 }
@@ -365,26 +371,32 @@ private struct CardWebView: UIViewRepresentable {
     @Binding var diagnostic: String?
     @Binding var notice: String?
     let onToken: (String) -> Void
-    let onPayment: (URL, URL) -> Void
+    let onPayment: ((url: URL, schoolOrder: URL)?) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
-    func makeUIView(context: Context) -> WKWebView {
+    func makeUIView(context: Context) -> CampusWebPopupHost {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = websiteData
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = context.coordinator
-        view.allowsBackForwardNavigationGestures = mode == .portal
+        view.uiDelegate = context.coordinator
+        view.allowsBackForwardNavigationGestures = true
+        let browser = CampusWebPopupHost(root: view)
+        context.coordinator.browser = browser
+        browser.didRestorePage = { [weak coordinator = context.coordinator] page in coordinator?.show(page) }
         view.load(URLRequest(url: mode == .recharge ? SchoolCardProtocol.rechargePage : SchoolCardProtocol.entry, timeoutInterval: 30))
-        return view
+        return browser
     }
 
-    func updateUIView(_ view: WKWebView, context: Context) {
+    func updateUIView(_ browser: CampusWebPopupHost, context: Context) {
         let coordinator = context.coordinator
         coordinator.parent = self
         if coordinator.openedCheckout != openCheckout {
             coordinator.openedCheckout = openCheckout
-            view.load(URLRequest(url: SchoolCardProtocol.rechargePage))
+            browser.dismissPopups()
+            browser.root.load(URLRequest(url: SchoolCardProtocol.rechargePage))
         }
+        let view = browser.activeWebView
         if coordinator.attempt != readAttempt {
             coordinator.attempt = readAttempt
             Task { @MainActor in await coordinator.finish(view, manual: true) }
@@ -395,21 +407,19 @@ private struct CardWebView: UIViewRepresentable {
         }
     }
 
-    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
+    static func dismantleUIView(_ browser: CampusWebPopupHost, coordinator: Coordinator) {
         coordinator.ended = true
-        view.navigationDelegate = nil
-        view.stopLoading()
+        browser.dismantle()
     }
 
-    @MainActor final class Coordinator: NSObject, WKNavigationDelegate {
+    @MainActor final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         var parent: CardWebView
+        weak var browser: CampusWebPopupHost?
         var attempt = 0
         var fillAttempt = 0
         var openedCheckout = 0
         var ended = false
-        private var offeredPayment = false
-        private var cashierOrder: URL?
-        private var callbackToken: String?
+        private var cashierOrder: (entry: URL, order: URL)?
         init(parent: CardWebView) { self.parent = parent }
 
         func fillAmount(_ view: WKWebView) async {
@@ -440,9 +450,9 @@ private struct CardWebView: UIViewRepresentable {
         }
 
         func finish(_ view: WKWebView, manual: Bool) async {
-            guard !ended, parent.mode == .login else { return }
+            guard !ended, parent.mode == .login, browser?.activeWebView === view else { return }
             if let url = view.url, SchoolCardProtocol.isResult(url) {
-                if let token = callbackToken {
+                if let token = SchoolCardProtocol.resultToken(url) {
                     ended = true
                     parent.onToken(token)
                     return
@@ -459,7 +469,8 @@ private struct CardWebView: UIViewRepresentable {
                 })()
                 """
                 let result = try? await view.evaluateJavaScript(script, in: nil, contentWorld: .defaultClient)
-                if !ended, view.url == url, let value = result as? String, let token = SchoolCardProtocol.token(value) {
+                if !ended, browser?.activeWebView === view, view.url == url,
+                   let value = result as? String, let token = SchoolCardProtocol.token(value) {
                     ended = true
                     parent.onToken(token)
                     return
@@ -469,7 +480,8 @@ private struct CardWebView: UIViewRepresentable {
                     $0.name == "synjones-auth" && [SchoolCardProtocol.host, "." + SchoolCardProtocol.host]
                         .contains($0.domain.lowercased()) && ($0.expiresDate ?? .distantFuture) > Date()
                 }
-                if !ended, view.url == url, business.count == 1, let token = SchoolCardProtocol.token(business[0].value) {
+                if !ended, browser?.activeWebView === view, view.url == url,
+                   business.count == 1, let token = SchoolCardProtocol.token(business[0].value) {
                     ended = true
                     parent.onToken(token)
                     return
@@ -478,10 +490,12 @@ private struct CardWebView: UIViewRepresentable {
             if manual && !ended { parent.notice = "请先完成学校认证。如果网页已显示个人信息，可使用「打开校方校园卡页面」核对。" }
         }
 
-        private func allowed(_ url: URL) -> Bool {
-            SchoolCardProtocol.allowsDocument(url, signInHosts: CampusServiceEntry.signInHosts,
-                                              allowsCashier: parent.mode != .login && cashierOrder != nil)
+        func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                     for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+            browser?.openPopup(configuration: configuration, from: webView)
         }
+
+        func webViewDidClose(_ webView: WKWebView) { browser?.closePopup(webView) }
 
         private func report(_ message: String, stage: String, url: URL?, previous: URL? = nil) {
             guard parent.error == nil else { return }
@@ -497,111 +511,72 @@ private struct CardWebView: UIViewRepresentable {
 
         func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
-            guard !ended, let url = action.request.url else { decisionHandler(.cancel); return }
+            guard let url = action.request.url else { decisionHandler(.allow); return }
             let main = action.targetFrame?.isMainFrame == true
             let topLevel = main || action.targetFrame == nil
             let sourceHost = action.sourceFrame.request.url.flatMap(SchoolCardProtocol.secureHost)
             let fromCashier = sourceHost == SchoolCardProtocol.cashierHost
-            let toCashier = SchoolCardProtocol.secureHost(url) == SchoolCardProtocol.cashierHost
-            if main, action.request.httpMethod == "GET", let secure = SchoolCardProtocol.secureLoginCallback(url),
-               cashierOrder == nil {
+            if url.scheme?.lowercased() == "weixin" {
                 decisionHandler(.cancel)
-                view.load(URLRequest(url: secure))
-                return
-            }
-            if parent.mode != .login, topLevel, action.sourceFrame.isMainFrame, fromCashier,
-               SchoolCardProtocol.wechatPayment(url) {
-                decisionHandler(.cancel)
-                if !offeredPayment, let cashierOrder, parent.mode == .portal || parent.onOrder(cashierOrder) {
-                    offeredPayment = true
-                    parent.onPayment(url, cashierOrder)
+                guard !ended, parent.mode != .login, topLevel, action.sourceFrame.isMainFrame,
+                      browser?.activeWebView === view else { return }
+                if fromCashier, SchoolCardProtocol.wechatPayment(url), let cashierOrder,
+                   parent.mode == .portal || parent.onOrder(cashierOrder.order) {
+                    parent.onPayment((url, cashierOrder.order))
+                } else {
+                    parent.notice = "未能关联可用的微信付款链接。请在校方页面核对订单。"
                 }
                 return
             }
-            if parent.mode != .login, main, action.request.httpMethod == "GET", url.scheme == "http",
-               let secure = SchoolCardProtocol.securePaymentCallback(url) {
-                decisionHandler(.cancel)
-                view.load(URLRequest(url: secure))
-                return
-            }
-            let openingCashier = parent.mode != .login && topLevel && SchoolCardProtocol.tenpay(url)
-            guard allowed(url) || openingCashier else {
-                decisionHandler(.cancel)
-                if topLevel {
-                    report("该跳转超出校园卡服务范围。若已提交充值，请先核对订单状态。",
-                           stage: "跳转 · 域名或协议不匹配", url: url, previous: view.url)
-                }
-                return
-            }
-            if parent.mode == .login, main, action.request.httpMethod == "GET", let token = SchoolCardProtocol.resultToken(url) {
-                callbackToken = token
-            }
-            if parent.mode != .login, topLevel {
-                if toCashier {
-                    if let callback = SchoolCardProtocol.cashierOrder(url), sourceHost == SchoolCardProtocol.host,
-                       parent.mode == .portal || parent.onOrder(callback) {
-                        cashierOrder = callback
-                    } else if cashierOrder == nil || !fromCashier ||
-                        URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains(where: { $0.name == "redirect_url" }) == true {
-                        decisionHandler(.cancel)
-                        report("无法核对收银台对应的校方订单。请先查询本次充值记录。",
-                               stage: "跳转 · 无法关联收银台订单", url: url, previous: view.url)
-                        return
+            if !ended, parent.mode != .login, topLevel, browser?.activeWebView === view {
+                if SchoolCardProtocol.secureHost(url) == SchoolCardProtocol.cashierHost {
+                    if sourceHost == SchoolCardProtocol.host, let order = SchoolCardProtocol.cashierOrder(url),
+                       parent.mode == .portal || parent.onOrder(order) {
+                        cashierOrder = (url, order)
+                    } else if cashierOrder?.entry != url &&
+                        (!fromCashier || URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains(where: { $0.name == "redirect_url" }) == true) {
+                        cashierOrder = nil
+                        parent.onPayment(nil)
                     }
-                } else if parent.mode == .recharge, SchoolCardProtocol.orderID(url) != nil, !parent.onOrder(url) {
-                    decisionHandler(.cancel)
-                    report("该订单与本次充值不一致。请关闭页面后核对校方记录。",
-                           stage: "跳转 · 回跳订单待核对", url: url, previous: view.url)
-                    return
-                }
-            }
-            if action.targetFrame == nil {
-                decisionHandler(.cancel)
-                if action.request.httpMethod == "GET" || (cashierOrder != nil && toCashier) {
-                    view.load(action.request)
-                }
-                return
-            }
-            decisionHandler(.allow)
-        }
-
-        func webView(_ view: WKWebView, decidePolicyFor response: WKNavigationResponse,
-                     decisionHandler: @escaping @MainActor @Sendable (WKNavigationResponsePolicy) -> Void) {
-            if response.isForMainFrame {
-                guard let http = response.response as? HTTPURLResponse, let url = http.url else {
-                    decisionHandler(.cancel)
-                    report("学校页面未返回可显示的响应。", stage: "页面响应 · 格式未知", url: response.response.url, previous: view.url)
-                    return
-                }
-                guard allowed(url), http.statusCode < 400 else {
-                    decisionHandler(.cancel)
-                    report("学校页面暂不可用。若已提交充值，请先核对订单状态。",
-                           stage: "页面响应 · HTTP \(http.statusCode)", url: url, previous: view.url)
-                    return
+                } else if url.scheme == "http" || url.scheme == "https" {
+                    cashierOrder = nil
+                    parent.onPayment(nil)
+                    if parent.mode == .recharge, SchoolCardProtocol.orderID(url) != nil, !parent.onOrder(url) {
+                        parent.notice = "该订单未能关联到本次充值。请在校方页面核对订单。"
+                    }
                 }
             }
             decisionHandler(.allow)
         }
 
-        func webView(_ view: WKWebView, didCommit navigation: WKNavigation!) {
-            if let host = view.url?.host { parent.host = host }
+        func show(_ view: WKWebView) {
+            guard browser?.activeWebView === view, let url = view.url else { return }
+            parent.host = CampusServiceEntry.displayAddress(url) ?? "校园卡"
             parent.loading = false
         }
+
+        func webView(_ view: WKWebView, didCommit navigation: WKNavigation!) { show(view) }
 
         func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
             Task { @MainActor in await finish(view, manual: false) }
         }
 
-        func webView(_ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { failed(error) }
-        func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(error) }
-        func webViewWebContentProcessDidTerminate(_ view: WKWebView) { parent.error = "校园卡网页已关闭，请重新打开。" }
+        func webView(_ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            if browser?.activeWebView === view { failed(error) }
+        }
+        func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            if browser?.activeWebView === view { failed(error) }
+        }
+        func webViewWebContentProcessDidTerminate(_ view: WKWebView) {
+            if browser?.activeWebView === view { parent.error = "校园卡网页已关闭，请重新打开。" }
+        }
 
         private func failed(_ error: Error) {
             let ns = error as NSError
             if ended || (ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled)
                 || (ns.domain == "WebKitErrorDomain" && ns.code == 102) { return }
             report("请检查校园网络连接后重试。若已提交充值，请先核对订单状态。",
-                   stage: "网络加载失败 · \(ns.code)", url: nil)
+                   stage: "网络加载失败 · \(ns.code)", url: ns.userInfo[NSURLErrorFailingURLErrorKey] as? URL)
         }
     }
 }

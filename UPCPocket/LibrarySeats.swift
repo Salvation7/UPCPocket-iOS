@@ -26,57 +26,57 @@ private enum SeatBranch: String, CaseIterable, Identifiable {
 // origin and never export a cookie, password or authorization token to Swift.
 @MainActor
 private final class SeatPageSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate {
-    static let hosts: Set<String> = [
-        "office.chaoxing.com", "passport2.chaoxing.com", "passport2-api.chaoxing.com",
-        "captcha.chaoxing.com", "office-static.chaoxing.com", "passport2-static.chaoxing.com",
-        "tyrzfw.chaoxing.com", "cas.upc.edu.cn", "app.upc.edu.cn", "i.chaoxing.com"
-    ]
-    let web: WKWebView
+    let browser: CampusWebPopupHost
+    var web: WKWebView { browser.activeWebView }
     @Published var problem: String?
+    @Published private(set) var address: String?
 
     override init() {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
-        web = WKWebView(frame: .zero, configuration: config)
+        let root = WKWebView(frame: .zero, configuration: config)
+        browser = CampusWebPopupHost(root: root)
         super.init()
-        web.navigationDelegate = self
-        web.uiDelegate = self
-        web.allowsBackForwardNavigationGestures = true
+        root.navigationDelegate = self
+        root.uiDelegate = self
+        root.allowsBackForwardNavigationGestures = true
+        browser.didRestorePage = { [weak self] page in self?.show(page) }
     }
 
     func open(_ url: URL) {
+        browser.dismissPopups()
         problem = nil
-        web.load(URLRequest(url: url))
+        address = nil
+        browser.root.load(URLRequest(url: url))
     }
 
     func verifyIdentity(branch: SeatBranch) async throws {
         let script = """
-        if (location.origin !== 'https://office.chaoxing.com' || location.pathname !== indexPath) return false;
+        if (location.origin !== 'https://office.chaoxing.com' || !location.pathname.startsWith(branchPath)) return false;
         const info = typeof userLoginInfo === 'undefined' ? null : userLoginInfo;
         const sno = info?.userInfo?.sno;
         return (typeof sno === 'string' || typeof sno === 'number') && String(sno).trim().length > 0;
         """
-        let value = try await web.callAsyncJavaScript(script, arguments: ["indexPath": branch.indexURL.path], in: nil, contentWorld: .page)
-        guard value as? Bool == true else { throw CampusSpaceError.loginRequired }
+        let page = web
+        let branchPath = "/front/third/apps/\(branch.rawValue)/"
+        let value = try await page.callAsyncJavaScript(script, arguments: ["branchPath": branchPath], in: nil, contentWorld: .page)
+        guard page === web, value as? Bool == true else { throw CampusSpaceError.loginRequired }
     }
 
-    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
-                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        if navigationAction.targetFrame?.isMainFrame == false { decisionHandler(.allow); return }
-        guard let url = navigationAction.request.url,
-              url.scheme == "https", url.user == nil, url.password == nil,
-              url.port == nil || url.port == 443, Self.hosts.contains(url.host?.lowercased() ?? "") else {
-            decisionHandler(.cancel)
-            problem = "此链接须由学校支持的浏览器打开。"
-            return
-        }
-        if navigationAction.targetFrame == nil {
-            decisionHandler(.cancel)
-            webView.load(navigationAction.request)
-        } else { decisionHandler(.allow) }
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        browser.openPopup(configuration: configuration, from: webView)
+    }
+    func webViewDidClose(_ webView: WKWebView) { browser.closePopup(webView) }
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if webView === web { show(webView) }
+    }
+    private func show(_ page: WKWebView) {
+        problem = nil
+        address = page.url.flatMap(CampusServiceEntry.displayAddress)
     }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        if (error as NSError).code != NSURLErrorCancelled { problem = "加载学校页面失败，请检查校园网络。" }
+        if webView === web, (error as NSError).code != NSURLErrorCancelled { problem = "加载学校页面失败，请检查网络或重试。" }
     }
 
     private func presenter() -> UIViewController? {
@@ -105,8 +105,9 @@ private final class SeatPageSession: NSObject, ObservableObject, WKNavigationDel
     func read(_ branch: SeatBranch, endpoint: String, fields: [(String, String)], post: Bool = false) async throws -> Any {
         let allowed = ["room/list", "room/info", "getdrawseat", "getusedseatnums"]
         guard allowed.contains(endpoint) else { throw CampusSpaceError.invalidResponse }
-        guard let page = web.url, page.scheme == "https", page.host == "office.chaoxing.com",
-              page.path.hasPrefix("/front/third/apps/\(branch.rawValue)/") else { throw CampusSpaceError.loginRequired }
+        let page = web
+        guard let url = page.url, CampusServiceEntry.httpsHost(url) == "office.chaoxing.com",
+              url.path.hasPrefix("/front/third/apps/\(branch.rawValue)/") else { throw CampusSpaceError.loginRequired }
         let query = CampusSpaceHTTP.query(fields)
         let path = "/data/apps/\(branch.rawValue)/\(endpoint)"
         let args: [String: Any] = ["path": post ? path : path + "?" + query, "form": post ? query : ""]
@@ -131,8 +132,9 @@ private final class SeatPageSession: NSObject, ObservableObject, WKNavigationDel
           return {status: reply.status, body};
         } finally { clearTimeout(timer); }
         """
-        let value = try await web.callAsyncJavaScript(source, arguments: args, in: nil, contentWorld: .page)
+        let value = try await page.callAsyncJavaScript(source, arguments: args, in: nil, contentWorld: .page)
         try Task.checkCancellation()
+        guard page === web, page.url == url else { throw CampusSpaceError.loginRequired }
         guard let result = value as? [String: Any], let status = result["status"] as? Int else {
             throw CampusSpaceError.unavailable
         }
@@ -150,8 +152,8 @@ private final class SeatPageSession: NSObject, ObservableObject, WKNavigationDel
 
 private struct OfficialSeatPage: UIViewRepresentable {
     let session: SeatPageSession
-    func makeUIView(context: Context) -> WKWebView { session.web }
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
+    func makeUIView(context: Context) -> CampusWebPopupHost { session.browser }
+    func updateUIView(_ uiView: CampusWebPopupHost, context: Context) {}
 }
 
 private enum SeatCatalog {
@@ -273,7 +275,7 @@ private struct LibraryRecordsPage: UIViewRepresentable {
     var layout: ((String, [[String:Any]]) -> Void)? = nil
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeUIView(context: Context) -> WKWebView {
+    func makeUIView(context: Context) -> CampusWebPopupHost {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = CampusIdentity.website
         let controller = config.userContentController
@@ -281,32 +283,36 @@ private struct LibraryRecordsPage: UIViewRepresentable {
         controller.addUserScript(WKUserScript(source: Self.recordObserver, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = context.coordinator
+        web.uiDelegate = context.coordinator
         web.allowsBackForwardNavigationGestures = true
+        let browser = CampusWebPopupHost(root: web)
+        context.coordinator.browser = browser
         web.load(URLRequest(url: URL(string: "https://libspace.upc.edu.cn/libseat/")!))
-        return web
+        return browser
     }
-    func updateUIView(_ web: WKWebView, context: Context) {}
-    static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
-        web.configuration.userContentController.removeScriptMessageHandler(forName: "libraryRecords")
-        web.stopLoading()
-        web.navigationDelegate = nil
+    func updateUIView(_ browser: CampusWebPopupHost, context: Context) {}
+    static func dismantleUIView(_ browser: CampusWebPopupHost, coordinator: Coordinator) {
+        browser.root.configuration.userContentController.removeScriptMessageHandler(forName: "libraryRecords")
+        browser.dismantle()
     }
-    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+    @MainActor final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
         let owner: LibraryRecordsPage
+        weak var browser: CampusWebPopupHost?
         init(_ owner: LibraryRecordsPage) { self.owner = owner }
-        func webView(_ web: WKWebView, decidePolicyFor action: WKNavigationAction,
-                     decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
-            guard let url = action.request.url, url.scheme == "https", url.user == nil, url.password == nil,
-                  url.port == nil || url.port == 443, ["libspace.upc.edu.cn","cas.upc.edu.cn","i.upc.edu.cn"].contains(url.host ?? "") else {
-                decisionHandler(.cancel); return
-            }
-            if action.targetFrame?.isMainFrame == true && (url.host != "libspace.upc.edu.cn" || url.path.contains("/login")) { owner.reset() }
-            decisionHandler(.allow)
+        func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                     for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+            browser?.openPopup(configuration: configuration, from: webView)
+        }
+        func webViewDidClose(_ webView: WKWebView) { browser?.closePopup(webView) }
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            guard browser?.activeWebView === webView, let url = webView.url else { return }
+            if CampusServiceEntry.httpsHost(url) != "libspace.upc.edu.cn" || url.path.contains("/login") { owner.reset() }
         }
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             let origin = message.frameInfo.securityOrigin
             guard message.frameInfo.isMainFrame, origin.protocol == "https", origin.host == "libspace.upc.edu.cn",
-                  message.webView?.url?.host == origin.host,
+                  let webView = message.webView, browser?.activeWebView === webView,
+                  let url = webView.url, CampusServiceEntry.httpsHost(url) == origin.host,
                   let body = message.body as? [String: Any], let kind = body["kind"] as? String else { return }
             if kind == "layout" || kind == "search" {
                 guard let scope = body["scope"] as? String, scope.count <= 100,
@@ -411,6 +417,9 @@ private struct SeatBrowserSheet: View {
     var body: some View {
         NavigationStack {
             VStack {
+                if let address = session.address {
+                    Text(address).font(.caption).foregroundStyle(.secondary)
+                }
                 if let problem = session.problem {
                     HStack { Text(problem).font(.footnote); Button("重试") { session.problem = nil; session.web.reload() } }.padding()
                 }
@@ -454,7 +463,7 @@ private struct NativeLibraryRoomsView: View {
                 if didSignIn {
                     Button("刷新区域") { rooms = nil; revision = UUID() }.disabled(loading)
                 }
-                Button("我的预约与取消（馆方）") {
+                Button("打开馆方网页选座与管理预约") {
                     session.open(branch.indexURL)
                     records = true
                 }
@@ -508,7 +517,7 @@ private struct NativeLibraryRoomsView: View {
             }
         }
         .sheet(isPresented: $records, onDismiss: { rooms = nil; revision = UUID() }) {
-            SeatBrowserSheet(session: session, title: "馆方预约记录", closeTitle: "返回") { records = false }
+            SeatBrowserSheet(session: session, title: "馆方选座与预约", closeTitle: "返回") { records = false }
         }
     }
     private var dateRange: ClosedRange<Date> {

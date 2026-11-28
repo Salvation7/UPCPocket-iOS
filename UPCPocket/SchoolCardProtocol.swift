@@ -196,11 +196,6 @@ enum SchoolCardProtocol {
         return url.host?.lowercased()
     }
 
-    static func allowsDocument(_ url: URL, signInHosts: Set<String>, allowsCashier: Bool) -> Bool {
-        guard let domain = secureHost(url) else { return false }
-        return domain == host || signInHosts.contains(domain) || (allowsCashier && domain == cashierHost)
-    }
-
     static func isResult(_ url: URL) -> Bool {
         guard secureHost(url) == host, let path = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath,
               !path.contains("%"), !path.contains("\\"), !path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." })
@@ -345,16 +340,6 @@ enum SchoolCardProtocol {
     static func tenpay(_ url: URL) -> Bool {
         secureHost(url) == cashierHost && url.fragment == nil &&
             URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath == "/cgi-bin/mmpayweb-bin/checkmweb"
-    }
-
-    static func secureLoginCallback(_ url: URL) -> URL? {
-        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              parts.scheme == "http", parts.host?.lowercased() == host, parts.user == nil, parts.password == nil,
-              parts.port == nil || parts.port == 80, parts.percentEncodedPath == "/berserker-auth/cas/login/wislearn",
-              parts.fragment == nil else { return nil }
-        parts.scheme = "https"
-        parts.port = nil
-        return parts.url
     }
 
     static func displayedRechargeAmounts(_ rules: RechargeRules) -> [Int64] {

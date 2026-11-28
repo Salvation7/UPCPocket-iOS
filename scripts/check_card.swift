@@ -35,28 +35,10 @@ enum CardFixture {
         let custom = try rules(10, 200, presets: "20,50,100,200")
         precondition(SchoolCardProtocol.displayedRechargeAmounts(custom) == [2000, 3000, 5000, 10000, 20000])
         precondition(!SchoolCardProtocol.displayedRechargeAmounts(preset).contains(3000))
-        let schoolLogin = URL(string: "https://cas.upc.edu.cn/cas/login")!
-        let loginCallback = URL(string: "http://mb-xyk.upc.edu.cn/berserker-auth/cas/login/wislearn?ticket=synthetic")!
-        let signInHosts: Set<String> = ["cas.upc.edu.cn", "i.upc.edu.cn", "portal.upc.edu.cn"]
-        let schoolRedirects = [
-            SchoolCardProtocol.entry, schoolLogin, SchoolCardProtocol.rechargePage,
-            URL(string: "https://mb-xyk.upc.edu.cn/campus-card/cardRecharge")!,
-            URL(string: "https://mb-xyk.upc.edu.cn/berserker-base/redirect?fixture=1")!,
-        ]
-        precondition(schoolRedirects.allSatisfy {
-            SchoolCardProtocol.allowsDocument($0, signInHosts: signInHosts, allowsCashier: false)
-        })
-        precondition(SchoolCardProtocol.secureLoginCallback(loginCallback)?.scheme == "https")
-        precondition(SchoolCardProtocol.secureLoginCallback(URL(string: "http://not-school.test/berserker-auth/cas/login/wislearn")!) == nil)
-        for link in ["http://mb-xyk.upc.edu.cn/berserker-base/redirect",
-                     "https://mb-xyk.upc.edu.cn.invalid/berserker-base/redirect",
-                     "https://mb-xyk.upc.edu.cn:444/berserker-base/redirect",
-                     "https://name@mb-xyk.upc.edu.cn/berserker-base/redirect"] {
-            precondition(!SchoolCardProtocol.allowsDocument(URL(string: link)!, signInHosts: signInHosts, allowsCashier: true))
-        }
+        let webLogin = URL(string: "http://mb-xyk.upc.edu.cn/plat/login?synjones-auth=synthetic")!
+        precondition(SchoolCardProtocol.resultToken(webLogin) == nil)
+        precondition(SchoolCardProtocol.navigationRoute(webLogin) == "http://mb-xyk.upc.edu.cn/plat/login")
         let cashierContinuation = URL(string: "https://wx.tenpay.com/cgi-bin/example")!
-        precondition(!SchoolCardProtocol.allowsDocument(cashierContinuation, signInHosts: signInHosts, allowsCashier: false))
-        precondition(SchoolCardProtocol.allowsDocument(cashierContinuation, signInHosts: signInHosts, allowsCashier: true))
         precondition(SchoolCardProtocol.cashierOrder(cashierContinuation) == nil)
         let withSecrets = URL(string: "https://fixture:private@mb-xyk.upc.edu.cn/campus-card/2026112500000001?ticket=private#secret")!
         precondition(SchoolCardProtocol.navigationRoute(withSecrets) == "https://mb-xyk.upc.edu.cn/campus-card/…")

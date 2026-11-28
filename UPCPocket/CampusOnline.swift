@@ -46,28 +46,14 @@ enum CampusServiceEntry {
     static let forms = URL(string: "https://service.upc.edu.cn/v2/site/login")!
     static let shiguang = URL(string: "https://cas.upc.edu.cn/cas/login?service=http%3A%2F%2Fdekt.upc.edu.cn%2Fcaslogin.jsp")!
     static let shiguangList = URL(string: "https://dekt.upc.edu.cn/actvMng/actvMngFront!jumpActvCampListPageForWeb.action?page=1&oper=1")!
-    static let signInHosts: Set<String> = ["cas.upc.edu.cn", "i.upc.edu.cn", "portal.upc.edu.cn"]
 
     static func httpsHost(_ url: URL) -> String? {
         guard url.scheme == "https", url.user == nil, url.password == nil, url.port == nil || url.port == 443 else { return nil }
         return url.host?.lowercased()
     }
 
-    static func upgradeShiguangNavigation(_ url: URL) -> URL? {
-        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              parts.scheme == "http", parts.host == "dekt.upc.edu.cn", parts.port == nil || parts.port == 80,
-              parts.user == nil, parts.password == nil, parts.fragment == nil else { return nil }
-        let keys = (parts.queryItems ?? []).map(\.name)
-        switch parts.percentEncodedPath {
-        case "/caslogin.jsp": guard keys == ["ticket"] else { return nil }
-        case "/sysmng/login!loginByUserNoForCas.action": guard keys == ["userName"] else { return nil }
-        case "/", "/index.jsp", "/web/index.html", "/actvMng/actvMngFront!jumpActvCampListPageForWeb.action":
-            guard keys.isEmpty else { return nil }
-        default: return nil
-        }
-        parts.scheme = "https"
-        parts.port = nil
-        return parts.url
+    static func displayAddress(_ url: URL) -> String? {
+        url.host.map { url.scheme == "http" ? "http://\($0)" : $0 }
     }
 }
 
@@ -215,6 +201,7 @@ struct CampusServiceSignIn: View {
     @Environment(\.dismiss) private var dismiss
     @State private var store = CampusIdentity.website
     @State private var currentHost = ""
+    @State private var address: String?
     @State private var message: String?
     @State private var loading = true
     @State private var reload = UUID()
@@ -223,11 +210,13 @@ struct CampusServiceSignIn: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
+                if let address { Text(address).font(.caption).foregroundStyle(.secondary).padding(.vertical, 4) }
                 if let message { Text(message).font(.footnote).padding(8) }
                 if loading { ProgressView("正在打开学校登录").padding(8) }
-                CampusSchoolBrowser(entry: entry, hosts: [session.host], website: store) { url in
+                CampusSchoolBrowser(entry: entry, website: store) { url in
                     loading = false
-                    currentHost = url.host ?? ""
+                    address = CampusServiceEntry.displayAddress(url)
+                    currentHost = CampusServiceEntry.httpsHost(url) ?? ""
                 } onError: { value in
                     loading = false
                     currentHost = ""
@@ -244,7 +233,7 @@ struct CampusServiceSignIn: View {
                 }
                 ToolbarItem(placement: .bottomBar) {
                     Button("重新加载", systemImage: "arrow.clockwise") {
-                        message = nil; loading = true; currentHost = ""; reload = UUID()
+                        message = nil; loading = true; currentHost = ""; address = nil; reload = UUID()
                     }.disabled(attempt != nil)
                 }
             }
@@ -271,6 +260,7 @@ struct CampusSchoolPage: View {
     @Environment(\.dismiss) private var dismiss
     @State private var loadID = UUID()
     @State private var status: String?
+    @State private var address: String?
     @State private var loading = true
     @State private var copied = false
 
@@ -290,9 +280,11 @@ struct CampusSchoolPage: View {
                 }
                 if loading { ProgressView("正在打开学校网页").padding(8) }
                 if let status { Text(status).font(.footnote).padding(8) }
-                CampusSchoolBrowser(entry: entry, hosts: Set(entry.host.map { [$0] } ?? []), website: CampusIdentity.website) { _ in
+                if let address { Text(address).font(.caption).foregroundStyle(.secondary).padding(.vertical, 4) }
+                CampusSchoolBrowser(entry: entry, website: CampusIdentity.website) { url in
                     loading = false
                     status = nil
+                    address = CampusServiceEntry.displayAddress(url)
                 } onError: { message in
                     loading = false
                     status = message
@@ -301,77 +293,155 @@ struct CampusSchoolPage: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("返回") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("重试", systemImage: "arrow.clockwise") { status = nil; loading = true; loadID = UUID() }
+                    Button("重试", systemImage: "arrow.clockwise") { status = nil; address = nil; loading = true; loadID = UUID() }
                 }
             }
         }
     }
 }
 
+@MainActor
+final class CampusWebPopupHost: UIView {
+    let root: WKWebView
+    private var pages: [WKWebView]
+    private let content = UIView()
+    private let closeButton = UIButton(type: .system)
+    var didRestorePage: ((WKWebView) -> Void)?
+    var activeWebView: WKWebView { pages.last ?? root }
+
+    init(root: WKWebView) {
+        self.root = root
+        pages = [root]
+        super.init(frame: .zero)
+        closeButton.setTitle("关闭新窗口", for: .normal)
+        closeButton.addTarget(self, action: #selector(closeActivePopup), for: .touchUpInside)
+        closeButton.isHidden = true
+        let layout = UIStackView(arrangedSubviews: [closeButton, content])
+        layout.axis = .vertical
+        fit(layout, in: self)
+        fit(root, in: content)
+    }
+
+    required init?(coder: NSCoder) { return nil }
+
+    func openPopup(configuration: WKWebViewConfiguration, from opener: WKWebView) -> WKWebView {
+        let child = WKWebView(frame: .zero, configuration: configuration)
+        child.navigationDelegate = opener.navigationDelegate
+        child.uiDelegate = opener.uiDelegate
+        child.allowsBackForwardNavigationGestures = true
+        activeWebView.isHidden = true
+        pages.append(child)
+        closeButton.isHidden = false
+        fit(child, in: content)
+        return child
+    }
+
+    func closePopup(_ webView: WKWebView) {
+        guard let index = pages.firstIndex(where: { $0 === webView }), index > 0 else { return }
+        let wasVisible = webView === activeWebView
+        pages.remove(at: index)
+        remove(webView)
+        activeWebView.isHidden = false
+        closeButton.isHidden = pages.count == 1
+        if wasVisible { didRestorePage?(activeWebView) }
+    }
+
+    func dismissPopups() {
+        let didRestorePage = self.didRestorePage
+        self.didRestorePage = nil
+        for webView in pages.dropFirst().reversed() { closePopup(webView) }
+        self.didRestorePage = didRestorePage
+    }
+
+    func dismantle() {
+        didRestorePage = nil
+        for webView in pages { remove(webView) }
+        pages.removeAll()
+    }
+
+    @objc private func closeActivePopup() { closePopup(activeWebView) }
+
+    private func remove(_ webView: WKWebView) {
+        webView.navigationDelegate = nil
+        webView.uiDelegate = nil
+        webView.stopLoading()
+        webView.removeFromSuperview()
+    }
+
+    private func fit(_ view: UIView, in holder: UIView) {
+        view.translatesAutoresizingMaskIntoConstraints = false
+        holder.addSubview(view)
+        NSLayoutConstraint.activate([
+            view.leadingAnchor.constraint(equalTo: holder.leadingAnchor),
+            view.trailingAnchor.constraint(equalTo: holder.trailingAnchor),
+            view.topAnchor.constraint(equalTo: holder.topAnchor),
+            view.bottomAnchor.constraint(equalTo: holder.bottomAnchor)
+        ])
+    }
+}
+
 struct CampusSchoolBrowser: UIViewRepresentable {
     let entry: URL
-    let hosts: Set<String>
     let website: WKWebsiteDataStore
-    var signInHosts = CampusServiceEntry.signInHosts
     let onLoad: (URL) -> Void
     let onError: (String) -> Void
+    var onFinish: ((URL) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
-    func makeUIView(context: Context) -> WKWebView {
+    func makeUIView(context: Context) -> CampusWebPopupHost {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = website
         let web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = context.coordinator
+        web.uiDelegate = context.coordinator
         web.allowsBackForwardNavigationGestures = true
+        let browser = CampusWebPopupHost(root: web)
+        context.coordinator.browser = browser
+        browser.didRestorePage = { [weak coordinator = context.coordinator] page in
+            coordinator?.show(page)
+        }
         web.load(URLRequest(url: entry, timeoutInterval: 24))
-        return web
+        return browser
     }
-    func updateUIView(_ web: WKWebView, context: Context) { context.coordinator.owner = self }
-    static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) { web.navigationDelegate = nil; web.stopLoading() }
+    func updateUIView(_ browser: CampusWebPopupHost, context: Context) { context.coordinator.owner = self }
+    static func dismantleUIView(_ browser: CampusWebPopupHost, coordinator: Coordinator) { browser.dismantle() }
 
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    @MainActor final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         var owner: CampusSchoolBrowser
+        weak var browser: CampusWebPopupHost?
         init(_ owner: CampusSchoolBrowser) { self.owner = owner }
-        func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction,
-                     decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
-            if action.targetFrame?.isMainFrame == false { decisionHandler(.allow); return }
-            guard let url = action.request.url else { decisionHandler(.cancel); return }
-            if owner.hosts.contains("dekt.upc.edu.cn"), action.request.httpMethod == "GET",
-               let secure = CampusServiceEntry.upgradeShiguangNavigation(url) {
-                decisionHandler(.cancel)
-                view.load(URLRequest(url: secure, timeoutInterval: 24))
-                return
-            }
-            guard let host = CampusServiceEntry.httpsHost(url),
-                  owner.hosts.contains(host) || owner.signInHosts.contains(host) else {
-                decisionHandler(.cancel)
-                owner.onError("学校页面跳转到了其他网站。请从学校入口重新打开。")
-                return
-            }
-            if action.targetFrame == nil {
-                decisionHandler(.cancel)
-                if action.request.httpMethod == "GET" { view.load(action.request) }
-            } else { decisionHandler(.allow) }
+        func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                     for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+            browser?.openPopup(configuration: configuration, from: webView)
         }
+        func webViewDidClose(_ webView: WKWebView) { browser?.closePopup(webView) }
+
+        func show(_ webView: WKWebView) {
+            if let url = webView.url, browser?.activeWebView === webView { owner.onLoad(url) }
+        }
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { show(webView) }
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            if let url = webView.url { owner.onLoad(url) }
+            show(webView)
+            if let url = webView.url, browser?.activeWebView === webView { owner.onFinish?(url) }
         }
-        func webView(_ view: WKWebView, decidePolicyFor response: WKNavigationResponse,
-                     decisionHandler: @escaping @MainActor @Sendable (WKNavigationResponsePolicy) -> Void) {
-            if response.isForMainFrame, let http = response.response as? HTTPURLResponse, http.statusCode >= 400 {
-                decisionHandler(.cancel)
-                owner.onError("学校页面返回 HTTP \(http.statusCode)。请检查网络后重试。")
-            } else { decisionHandler(.allow) }
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            if browser?.activeWebView === webView { failed(error) }
         }
-        func webView(_ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { failed(error) }
-        func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(error) }
-        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { owner.onError("网页已关闭，请重试。") }
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            if browser?.activeWebView === webView { failed(error) }
+        }
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            if browser?.activeWebView === webView { owner.onError("网页已关闭，请重试。") }
+        }
         private func failed(_ error: Error) {
             let ns = error as NSError
-            if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorServerCertificateHasBadDate {
-                owner.onError("学校网页的 HTTPS 证书已过期或尚未生效。")
+            let host = (ns.userInfo[NSURLErrorFailingURLErrorKey] as? URL)?.host ?? owner.entry.host ?? "学校网页"
+            if ns.domain == NSURLErrorDomain && (-1204 ... -1200).contains(ns.code) {
+                owner.onError("\(host) 的 HTTPS 连接或证书校验失败。")
+            } else if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorTimedOut {
+                owner.onError("连接 \(host) 超时。")
             } else if ns.code != NSURLErrorCancelled && (ns.domain != "WebKitErrorDomain" || ns.code != 102) {
-                owner.onError("无法连接到学校页面，请检查校园网或已登录的学校 WebVPN 后重试。")
+                owner.onError("无法连接到 \(host)，请检查网络后重试。")
             }
         }
     }

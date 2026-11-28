@@ -349,15 +349,21 @@ private struct GuzhenkouPowerView: View {
     @State private var viaWebVPN = false
     @State private var loading = true
     @State private var failure: String?
+    @State private var currentAddress: String?
     @State private var loadID = UUID()
 
     var body: some View {
         let entry = viaWebVPN ? Self.webVPN : Self.powerPage
         VStack(spacing: 0) {
             HStack {
-                Text(viaWebVPN ? "学校 WebVPN" : "古镇口电费")
-                    .font(.subheadline.weight(.medium))
-                    .accessibilityIdentifier("power.guzhenkou.page")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(viaWebVPN ? "学校 WebVPN" : "古镇口电费")
+                        .font(.subheadline.weight(.medium))
+                        .accessibilityIdentifier("power.guzhenkou.page")
+                    if let currentAddress {
+                        Text(currentAddress).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 Spacer()
                 Button("重新加载", systemImage: "arrow.clockwise") { reload(viaWebVPN: viaWebVPN) }
                     .labelStyle(.iconOnly)
@@ -375,40 +381,35 @@ private struct GuzhenkouPowerView: View {
                 .padding(.horizontal, 20)
                 .padding(.bottom, 8)
             }
+            if let failure, currentAddress != nil {
+                Text(failure).font(.footnote).foregroundStyle(.secondary).padding(8)
+            }
             ZStack {
-                CampusSchoolBrowser(
-                    entry: entry, hosts: Set(entry.host.map { [$0] } ?? []), website: website,
-                    signInHosts: viaWebVPN ? CampusServiceEntry.signInHosts : []
-                ) { _ in
+                CampusSchoolBrowser(entry: entry, website: website) { url in
                     loading = false
                     failure = nil
+                    currentAddress = CampusServiceEntry.displayAddress(url)
                 } onError: { message in
                     loading = false
                     failure = message
                 }
                 .id(loadID)
-                .opacity(failure == nil ? 1 : 0)
+                .opacity(failure == nil || currentAddress != nil ? 1 : 0)
                 if loading {
                     ProgressView("正在打开学校网页")
                         .padding()
                         .background(.regularMaterial, in: .rect(cornerRadius: 12))
+                        .allowsHitTesting(false)
                 }
-                if let failure {
-                    VStack(spacing: 12) {
-                        Text(failure).font(.footnote).foregroundStyle(.secondary)
-                        if !viaWebVPN {
-                            Button("通过学校 WebVPN 打开") { reload(viaWebVPN: true) }
-                        }
-                    }
-                    .multilineTextAlignment(.center)
-                    .padding(24)
+                if let failure, currentAddress == nil {
+                    Text(failure).font(.footnote).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(24)
                 }
             }
-            if viaWebVPN {
-                Button("返回电费网页") { reload(viaWebVPN: false) }
-                    .font(.footnote)
-                    .padding(8)
-            }
+            Button(viaWebVPN ? "返回电费网页" : "通过学校 WebVPN 打开") { reload(viaWebVPN: !viaWebVPN) }
+                .font(.footnote)
+                .padding(8)
         }
     }
 
@@ -416,6 +417,7 @@ private struct GuzhenkouPowerView: View {
         self.viaWebVPN = viaWebVPN
         loading = true
         failure = nil
+        currentAddress = nil
         loadID = UUID()
     }
 }
