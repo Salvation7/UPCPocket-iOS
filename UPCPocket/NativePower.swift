@@ -1,7 +1,6 @@
 import SwiftUI
 import Foundation
 import WebKit
-import UIKit
 
 private struct ElectricityReading: Codable {
     let room: String
@@ -343,21 +342,18 @@ private struct PowerRechargePreviewView: View {
 
 private struct GuzhenkouPowerView: View {
     private static let powerPage = URL(string: CampusWebPage.guzhenkouPower.address)!
-    private static let webVPN = URL(string: "https://webvpn.upc.edu.cn/users/sign_in")!
 
     @State private var website = WKWebsiteDataStore.nonPersistent()
-    @State private var viaWebVPN = false
     @State private var loading = true
     @State private var failure: String?
     @State private var currentAddress: String?
     @State private var loadID = UUID()
 
     var body: some View {
-        let entry = viaWebVPN ? Self.webVPN : Self.powerPage
         VStack(spacing: 0) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(viaWebVPN ? "学校 WebVPN" : "古镇口电费")
+                    Text("古镇口电费")
                         .font(.subheadline.weight(.medium))
                         .accessibilityIdentifier("power.guzhenkou.page")
                     if let currentAddress {
@@ -365,27 +361,16 @@ private struct GuzhenkouPowerView: View {
                     }
                 }
                 Spacer()
-                Button("重新加载", systemImage: "arrow.clockwise") { reload(viaWebVPN: viaWebVPN) }
+                Button("重新加载", systemImage: "arrow.clockwise", action: reload)
                     .labelStyle(.iconOnly)
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 8)
-            if viaWebVPN {
-                HStack {
-                    Text("登录后，在资源访问框粘贴电费网址。也可以输入 gzkdf.upc.edu.cn。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                    Spacer()
-                    Button("复制网址") { UIPasteboard.general.string = Self.powerPage.absoluteString }
-                        .font(.footnote)
-                }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 8)
-            }
             if let failure, currentAddress != nil {
                 Text(failure).font(.footnote).foregroundStyle(.secondary).padding(8)
             }
             ZStack {
-                CampusSchoolBrowser(entry: entry, website: website) { url in
+                CampusSchoolBrowser(entry: Self.powerPage, website: website) { url in
                     loading = false
                     failure = nil
                     currentAddress = CampusServiceEntry.displayAddress(url)
@@ -407,14 +392,10 @@ private struct GuzhenkouPowerView: View {
                         .padding(24)
                 }
             }
-            Button(viaWebVPN ? "返回电费网页" : "通过学校 WebVPN 打开") { reload(viaWebVPN: !viaWebVPN) }
-                .font(.footnote)
-                .padding(8)
         }
     }
 
-    private func reload(viaWebVPN: Bool) {
-        self.viaWebVPN = viaWebVPN
+    private func reload() {
         loading = true
         failure = nil
         currentAddress = nil
