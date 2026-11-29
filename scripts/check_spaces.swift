@@ -8,6 +8,7 @@ struct CheckCampusSpaces {
         try classrooms()
         try library()
         try reservationRecords()
+        try seatReadResponses()
         print("Offline classroom and library protocol checks passed.")
     }
 
@@ -27,6 +28,26 @@ struct CheckCampusSpaces {
             _ = try LibraryReservationRecord.parse(["code":"12","data":NSNull()], history: false)
             preconditionFailure("Expired seat session was reported as empty.")
         } catch CampusSpaceError.loginRequired {}
+    }
+
+    private static func seatReadResponses() throws {
+        do {
+            _ = try CampusSeatProtocol.chaoxingData(["success": false, "msg": "您当前未登录"])
+            preconditionFailure("Expired Chaoxing session was accepted.")
+        } catch CampusSpaceError.loginRequired {}
+        _ = try CampusSeatProtocol.chaoxingData(["success": true, "data": [Object]()])
+
+        do {
+            _ = try CampusSeatProtocol.tangdaowanSeats(["code": "20", "status": "fail"], status: 200, items: [Object]())
+            preconditionFailure("Rejected Tangdaowan query was reported as empty.")
+        } catch CampusSpaceError.libraryRequestRejected {}
+        do {
+            _ = try CampusSeatProtocol.tangdaowanSeats(["code": 12], status: 200, items: nil)
+            preconditionFailure("Expired Tangdaowan session was accepted.")
+        } catch CampusSpaceError.loginRequired {}
+        rejects { try CampusSeatProtocol.tangdaowanSeats(["status": "success"], status: 200, items: nil) }
+        let noSeats = try CampusSeatProtocol.tangdaowanSeats(["status": "success"], status: 200, items: [Object]())
+        precondition(noSeats.isEmpty)
     }
 
     private static func rejects<T>(_ block: () throws -> T) {

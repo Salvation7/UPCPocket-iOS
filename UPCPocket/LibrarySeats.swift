@@ -145,8 +145,7 @@ private final class SeatPageSession: NSObject, ObservableObject, WKNavigationDel
             if raw.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("<") { throw CampusSpaceError.loginRequired }
             throw CampusSpaceError.invalidResponse
         }
-        guard obj["success"] as? Bool == true, let data = obj["data"] else { throw CampusSpaceError.unavailable }
-        return data
+        return try CampusSeatProtocol.chaoxingData(obj)
     }
 }
 
@@ -272,7 +271,7 @@ private struct TangdaowanRecordsView: View {
 private struct LibraryRecordsPage: UIViewRepresentable {
     let receive: (Int?, [String: Any]) -> Void
     let reset: () -> Void
-    var layout: ((String, [[String:Any]]) -> Void)? = nil
+    var receiveSeats: ((String, Result<[[String: Any]], Error>) -> Void)? = nil
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeUIView(context: Context) -> CampusWebPopupHost {
@@ -313,14 +312,16 @@ private struct LibraryRecordsPage: UIViewRepresentable {
             guard message.frameInfo.isMainFrame, origin.protocol == "https", origin.host == "libspace.upc.edu.cn",
                   let webView = message.webView, browser?.activeWebView === webView,
                   let url = webView.url, CampusServiceEntry.httpsHost(url) == origin.host,
-                  let body = message.body as? [String: Any], let kind = body["kind"] as? String else { return }
+                  let body = message.body as? [String: Any], let kind = body["kind"] as? String,
+                  let root = body["root"] as? [String: Any] else { return }
             if kind == "layout" || kind == "search" {
                 guard let scope = body["scope"] as? String, scope.count <= 100,
-                      let seats = body["items"] as? [[String:Any]], seats.count <= 4000 else { return }
-                owner.layout?(scope, seats)
+                      let status = body["httpStatus"] as? Int else { return }
+                owner.receiveSeats?(scope, Result {
+                    try CampusSeatProtocol.tangdaowanSeats(root, status: status, items: body["items"])
+                })
                 return
             }
-            guard let root = body["root"] as? [String: Any] else { return }
             if kind == "current" { owner.receive(nil, root) }
             else if kind == "history", let page = body["page"] as? Int, (1...100_000).contains(page) { owner.receive(page, root) }
         }
@@ -348,15 +349,18 @@ private struct LibraryRecordsPage: UIViewRepresentable {
       }
       function publish(page, raw, status) {
         if (!page) return;
-        let root = {};
+        const envelope = { ...page, root: {} };
+        const isSeatQuery = page.kind === "layout" || page.kind === "search";
+        if (isSeatQuery) envelope.httpStatus = status;
         try {
-          if (status === 401 || status === 403) root = {code:12};
+          if (status === 401 || status === 403) envelope.root.code = 12;
           else if (status === 200) {
             const obj = typeof raw === "string" ? JSON.parse(raw) : raw;
-            if (page.kind==="layout" || page.kind==="search") {
+            for (const k of ["code","status","success"]) if (["string","boolean","number"].includes(typeof obj[k])) envelope.root[k] = obj[k];
+            if (isSeatQuery) {
               const rawSeats = page.kind==="layout" ? obj.data?.layout : obj.data?.seats;
-              const clean = [];
               if (rawSeats && typeof rawSeats==="object" && Object.keys(rawSeats).length <= 4000) {
+                const clean = [];
                 for (const [key,seat] of Object.entries(rawSeats)) {
                   if (!seat || String(seat.type || "seat").toLowerCase()!=="seat" || !seat.id) continue;
                   const row=seat.row ?? (key.includes("_") ? key.split("_")[0] : Math.floor(+key/1000));
@@ -365,27 +369,24 @@ private struct LibraryRecordsPage: UIViewRepresentable {
                   clean.push({id:String(seat.id).slice(0,40),name:String(seat.name||seat.id).slice(0,80), row:+row,col:+col,
                       free:yes(seat.enabled) && [false,0,"false","0"].includes(seat.local) && ["FREE","YESSELECT"].includes(seat.status)});
                 }
+                envelope.items = clean;
               }
-              window.webkit.messageHandlers.libraryRecords.postMessage({...page,items:clean});
-              return;
-            }
-            for (const k of ["code","status","success"]) if (["string","boolean","number"].includes(typeof obj[k])) root[k] = obj[k];
-            const rows = page.kind === "history" ? obj.data?.reservations : obj.data;
-            if (rows === null && page.kind === "current") root.data = null;
-            if (Array.isArray(rows) && rows.length <= 500) {
-              const list = rows.map(row => {
-                const record = {};
-                for (const k of ["id","date","onDate","begin","end","location","loc","stat","status"])
-                  if (row && ["number","string"].includes(typeof row[k]) && String(row[k]).length<=500) record[k] = row[k];
-                return record;
-              });
-              root.data = page.kind === "history" ? {reservations:list} : list;
+            } else {
+              const rows = page.kind === "history" ? obj.data?.reservations : obj.data;
+              if (rows === null && page.kind === "current") envelope.root.data = null;
+              if (Array.isArray(rows) && rows.length <= 500) {
+                const list = rows.map(row => {
+                  const record = {};
+                  for (const k of ["id","date","onDate","begin","end","location","loc","stat","status"])
+                    if (row && ["number","string"].includes(typeof row[k]) && String(row[k]).length<=500) record[k] = row[k];
+                  return record;
+                });
+                envelope.root.data = page.kind === "history" ? {reservations:list} : list;
+              }
             }
           }
         } catch {}
-        if (page.kind==="search" || page.kind==="layout") {
-          window.webkit.messageHandlers.libraryRecords.postMessage({...page,scope:"",items:[]});
-        } else window.webkit.messageHandlers.libraryRecords.postMessage({...page,root});
+        window.webkit.messageHandlers.libraryRecords.postMessage(envelope);
       }
       const xhrOpen = XMLHttpRequest.prototype.open;
       XMLHttpRequest.prototype.open = function(method,url,...args) {
@@ -804,6 +805,7 @@ private struct TangdaowanSeatFinder: View {
     @State private var official = true
     @State private var seats: [Seat] = []
     @State private var scope = ""
+    @State private var queryError: String?
     @State private var selected: Seat?
     @State private var onlyFree = false
     @State private var showHidden = false
@@ -820,20 +822,42 @@ private struct TangdaowanSeatFinder: View {
             if let selected {
                 Text("选中 \(selected.name) · \(scope)").font(.subheadline).padding(6)
             }
+            if let queryError {
+                Text(queryError).font(.footnote).foregroundStyle(.secondary).padding(8)
+            }
             ZStack {
-                LibraryRecordsPage(receive: { _, _ in }, reset: { seats = []; selected = nil; scope = "" }, layout: { label, raw in
-                    var seen = Set<String>()
-                    seats = raw.compactMap(Seat.init).filter { seen.insert($0.id).inserted }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-                    scope = label; selected = nil
+                LibraryRecordsPage(receive: { _, _ in }, reset: {
+                    seats = []
+                    selected = nil
+                    scope = ""
+                    queryError = nil
+                }, receiveSeats: { label, result in
+                    selected = nil
+                    switch result {
+                    case .success(let raw):
+                        var seen = Set<String>()
+                        seats = raw.compactMap(Seat.init)
+                            .filter { seen.insert($0.id).inserted }
+                            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+                        scope = label
+                        queryError = nil
+                    case .failure(let error):
+                        seats = []
+                        scope = ""
+                        queryError = error.localizedDescription
+                    }
                 })
                 .opacity(official ? 1 : 0).allowsHitTesting(official).accessibilityHidden(!official)
                 if !official {
                     List {
                         if scope.isEmpty {
-                            Text("先在馆方页登录并选择阅览室，或按日期和时段查询。这里显示馆方刚返回的座位。")
+                            if queryError == nil {
+                                Text("先在馆方页登录并选择阅览室，或按日期和时段查询。这里显示馆方刚返回的座位。")
+                            }
                             Button("打开馆方查询") { official = true }
                         } else {
                             Section(scope) {
+                                if seats.isEmpty { Text("没有找到座位") }
                                 TextField("搜索座号", text: $search)
                                 Toggle("只看可用座位", isOn: $onlyFree)
                                 if !hidden.isEmpty { Toggle("显示已隐藏", isOn: $showHidden) }

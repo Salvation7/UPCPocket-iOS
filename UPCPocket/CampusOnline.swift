@@ -200,7 +200,7 @@ struct CampusServiceSignIn: View {
     let verify: @MainActor (CampusReadSession) async throws -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var store = CampusIdentity.website
-    @State private var currentHost = ""
+    @State private var isBusinessPage = false
     @State private var address: String?
     @State private var message: String?
     @State private var loading = true
@@ -216,10 +216,10 @@ struct CampusServiceSignIn: View {
                 CampusSchoolBrowser(entry: entry, website: store) { url in
                     loading = false
                     address = CampusServiceEntry.displayAddress(url)
-                    currentHost = CampusServiceEntry.httpsHost(url) ?? ""
+                    isBusinessPage = canVerifySession(at: url)
                 } onError: { value in
                     loading = false
-                    currentHost = ""
+                    isBusinessPage = false
                     message = value
                 }.id(reload)
             }
@@ -229,11 +229,15 @@ struct CampusServiceSignIn: View {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(attempt == nil ? "完成登录" : "正在验证") { attempt = UUID() }
-                        .disabled(currentHost != session.host || attempt != nil)
+                        .disabled(!isBusinessPage || attempt != nil)
                 }
                 ToolbarItem(placement: .bottomBar) {
                     Button("重新加载", systemImage: "arrow.clockwise") {
-                        message = nil; loading = true; currentHost = ""; address = nil; reload = UUID()
+                        message = nil
+                        loading = true
+                        isBusinessPage = false
+                        address = nil
+                        reload = UUID()
                     }.disabled(attempt != nil)
                 }
             }
@@ -243,7 +247,7 @@ struct CampusServiceSignIn: View {
             defer { if !Task.isCancelled { attempt = nil } }
             let values = await store.httpCookieStore.allCookies()
             do {
-                guard currentHost == session.host else { throw CampusOnlineFailure.login }
+                guard isBusinessPage else { throw CampusOnlineFailure.login }
                 try await session.signIn(with: values, store: store, verify: verify)
                 dismiss()
             } catch {
@@ -251,18 +255,36 @@ struct CampusServiceSignIn: View {
             }
         }
     }
+
+    private func canVerifySession(at url: URL) -> Bool {
+        if CampusServiceEntry.httpsHost(url) == session.host { return true }
+        // Shiguang returns from CAS on HTTP; session verification still reads the HTTPS API.
+        return session.host == CampusServiceEntry.shiguangList.host
+            && url.scheme == "http"
+            && url.host?.lowercased() == session.host
+            && url.user == nil && url.password == nil
+            && (url.port == nil || url.port == 80)
+    }
 }
 
 struct CampusSchoolPage: View {
     let entry: URL
     let title: String
-    var item: String? = nil
+    let item: String?
     @Environment(\.dismiss) private var dismiss
+    @State private var isolatedWebsite: WKWebsiteDataStore?
     @State private var loadID = UUID()
     @State private var status: String?
     @State private var address: String?
     @State private var loading = true
     @State private var copied = false
+
+    init(entry: URL, title: String, item: String? = nil, isolatesSession: Bool = false) {
+        self.entry = entry
+        self.title = title
+        self.item = item
+        _isolatedWebsite = State(initialValue: isolatesSession ? WKWebsiteDataStore.nonPersistent() : nil)
+    }
 
     var body: some View {
         NavigationStack {
@@ -281,7 +303,7 @@ struct CampusSchoolPage: View {
                 if loading { ProgressView("正在打开学校网页").padding(8) }
                 if let status { Text(status).font(.footnote).padding(8) }
                 if let address { Text(address).font(.caption).foregroundStyle(.secondary).padding(.vertical, 4) }
-                CampusSchoolBrowser(entry: entry, website: CampusIdentity.website) { url in
+                CampusSchoolBrowser(entry: entry, website: isolatedWebsite ?? CampusIdentity.website) { url in
                     loading = false
                     status = nil
                     address = CampusServiceEntry.displayAddress(url)
