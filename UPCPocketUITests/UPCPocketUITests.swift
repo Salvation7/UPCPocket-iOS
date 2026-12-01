@@ -217,7 +217,10 @@ final class UPCPocketUITests: XCTestCase {
         XCTAssertTrue(reveal(card, in: app))
         guard tapNavigation(card) else { return }
         let entry = app.descendants(matching: .any).matching(identifier: "school-card.open").firstMatch
-        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        guard tapNavigation(entry) else { return }
+        let close = app.buttons["school-card.web.close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 8))
+        XCTAssertEqual(app.state, .runningForeground)
     }
 
     @MainActor

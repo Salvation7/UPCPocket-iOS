@@ -327,7 +327,10 @@ private struct CardPortalSheet: View {
             .navigationTitle(host)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                        .accessibilityIdentifier("school-card.web.close")
+                }
                 if mode == .login {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("完成登录") { readAttempt += 1 }
@@ -511,10 +514,14 @@ private struct CardWebView: UIViewRepresentable {
 
         func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
-            guard let url = action.request.url else { decisionHandler(.allow); return }
+            guard let url = requestURL(from: action, getter: #selector(getter: WKNavigationAction.request)) else {
+                decisionHandler(.allow)
+                return
+            }
             let main = action.targetFrame?.isMainFrame == true
             let topLevel = main || action.targetFrame == nil
-            let sourceHost = action.sourceFrame.request.url.flatMap(SchoolCardProtocol.secureHost)
+            let sourceHost = requestURL(from: action.sourceFrame, getter: #selector(getter: WKFrameInfo.request))
+                .flatMap(SchoolCardProtocol.secureHost)
             let fromCashier = sourceHost == SchoolCardProtocol.cashierHost
             if url.scheme?.lowercased() == "weixin" {
                 decisionHandler(.cancel)
@@ -547,6 +554,12 @@ private struct CardWebView: UIViewRepresentable {
                 }
             }
             decisionHandler(.allow)
+        }
+
+        private func requestURL(from object: NSObject?, getter: Selector) -> URL? {
+            // Older WebKit can return nil even though the Swift request property is nonoptional.
+            let request = object?.perform(getter)?.takeUnretainedValue() as? NSURLRequest
+            return request?.url
         }
 
         func show(_ view: WKWebView) {
