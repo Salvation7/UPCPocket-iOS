@@ -1,6 +1,5 @@
 import SwiftUI
 import Foundation
-import WebKit
 
 private struct ElectricityReading: Codable {
     let room: String
@@ -343,7 +342,7 @@ private struct PowerRechargePreviewView: View {
 private struct GuzhenkouPowerView: View {
     private static let powerPage = URL(string: CampusWebPage.guzhenkouPower.address)!
 
-    @State private var website = WKWebsiteDataStore.nonPersistent()
+    @State private var website = CampusIdentity.website
     @State private var loading = true
     @State private var failure: String?
     @State private var currentAddress: String?

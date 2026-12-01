@@ -111,6 +111,9 @@ private struct CampusSessionCookie: Codable {
 
 @MainActor
 final class CampusReadSession: ObservableObject {
+    static let portal = CampusReadSession(host: "service.upc.edu.cn")
+    static let shiguang = CampusReadSession(host: "dekt.upc.edu.cn")
+
     let host: String
     @Published private(set) var generation = UUID()
     @Published private(set) var loggedIn = false
@@ -118,7 +121,8 @@ final class CampusReadSession: ObservableObject {
     private var restored = false
     init(host: String) { self.host = host }
     static func clearSavedSessions() {
-        for host in ["service.upc.edu.cn", "dekt.upc.edu.cn"] { CampusSessionVault.remove(host) }
+        portal.end()
+        shiguang.end()
     }
 
     func restore(verify: @MainActor (CampusReadSession) async throws -> Void) async {
@@ -198,6 +202,7 @@ struct CampusServiceSignIn: View {
     @ObservedObject var session: CampusReadSession
     let entry: URL
     let verify: @MainActor (CampusReadSession) async throws -> Void
+    var automaticallyVerify = false
     @Environment(\.dismiss) private var dismiss
     @State private var store = CampusIdentity.website
     @State private var isBusinessPage = false
@@ -213,15 +218,22 @@ struct CampusServiceSignIn: View {
                 if let address { Text(address).font(.caption).foregroundStyle(.secondary).padding(.vertical, 4) }
                 if let message { Text(message).font(.footnote).padding(8) }
                 if loading { ProgressView("正在打开学校登录").padding(8) }
-                CampusSchoolBrowser(entry: entry, website: store) { url in
-                    loading = false
-                    address = CampusServiceEntry.displayAddress(url)
-                    isBusinessPage = canVerifySession(at: url)
-                } onError: { value in
-                    loading = false
-                    isBusinessPage = false
-                    message = value
-                }.id(reload)
+                CampusSchoolBrowser(
+                    entry: entry, website: store,
+                    onLoad: { url in
+                        loading = false
+                        address = CampusServiceEntry.displayAddress(url)
+                        isBusinessPage = canVerifySession(at: url)
+                    }, onError: { value in
+                        loading = false
+                        isBusinessPage = false
+                        message = value
+                    }, onFinish: { url in
+                        if automaticallyVerify, attempt == nil, canVerifySession(at: url) {
+                            attempt = UUID()
+                        }
+                    }
+                ).id(reload)
             }
             .navigationTitle("学校登录")
             .navigationBarTitleDisplayMode(.inline)

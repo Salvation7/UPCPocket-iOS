@@ -247,6 +247,15 @@ struct SchoolCardView: View {
     }
 }
 
+struct SchoolCardAccountSignIn: View {
+    let onToken: (String) -> Void
+
+    var body: some View {
+        CardPortalSheet(mode: .login, websiteData: SchoolCardStore.shared.websiteData, amount: nil,
+                        onOrder: { _ in false }, onPaymentOpened: {}, onToken: onToken)
+    }
+}
+
 private struct CardPortalSheet: View {
     let mode: CardSheet
     let websiteData: WKWebsiteDataStore

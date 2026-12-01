@@ -88,7 +88,7 @@ enum PortalData {
 }
 
 struct NativePortalView: View {
-    @StateObject private var session = CampusReadSession(host: "service.upc.edu.cn")
+    @ObservedObject private var session = CampusReadSession.portal
     @State private var panel = PortalPanel.catalog
     @State private var keyword = ""
     @State private var page = 1
@@ -146,7 +146,7 @@ struct NativePortalView: View {
         .sheet(isPresented: $official) { CampusSchoolPage(entry: CampusServiceEntry.forms, title: "e 站通") }
         .sheet(item: $selected) { row in NavigationStack { PortalGuide(session: session, item: row) } }
     }
-    private static func verify(_ candidate: CampusReadSession) async throws {
+    static func verify(_ candidate: CampusReadSession) async throws {
         let data = try await candidate.read("/site/my-task/todo", query: [
             .init(name: "p", value: "1"), .init(name: "page_size", value: "1"), .init(name: "status", value: "1")
         ])
