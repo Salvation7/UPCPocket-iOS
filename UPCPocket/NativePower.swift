@@ -6,6 +6,7 @@ private struct ElectricityReading: Codable {
     let building: String
     let amount: String
     let date: Date
+    let lookup: String?
 }
 
 private struct PowerInput: Codable {
@@ -53,9 +54,9 @@ struct NativePowerView: View {
                 PocketWidgetBridge.publishPower(amount: saved.amount, updatedAt: saved.date)
             }
         }
-        .task(id: campus) {
-            guard campus == "唐岛湾", store.buildings.isEmpty, !store.loadingBuildings else { return }
-            await store.loadBuildings()
+        .onChange(of: campus, initial: true) { _, selectedCampus in
+            guard selectedCampus == "唐岛湾", store.buildings.isEmpty else { return }
+            Task { await store.loadBuildings() }
         }
     }
 
@@ -76,7 +77,7 @@ struct NativePowerView: View {
             }
             .pickerStyle(.menu)
             .disabled(store.buildings.isEmpty || store.working)
-            .onChange(of: store.buildings) { _, items in
+            .onChange(of: store.buildings, initial: true) { _, items in
                 if building.isEmpty, let first = items.first { building = first }
             }
             if store.loadingBuildings {
@@ -95,7 +96,7 @@ struct NativePowerView: View {
                 Text("上次保存的楼号不在学校当前列表里，请重新选择。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
-            TextField("本人房间号", text: $room)
+            TextField("本人房间号或电表编号", text: $room)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .disabled(store.working)
@@ -144,16 +145,18 @@ struct NativePowerView: View {
                         Text("\(candidate.building) · 编号 \(candidate.systemNo)")
                             .font(.footnote).foregroundStyle(.secondary)
                         Button("选择") {
-                            room = candidate.room
+                            if store.buildings.contains(candidate.building) { building = candidate.building }
+                            room = candidate.systemNo
                             store.candidates = []
                             store.message = nil
                         }
+                        .disabled(candidate.systemNo.isEmpty)
                     }
                 }
             }
         }
 
-        if let saved = savedReading, saved.building == building, saved.room == room {
+        if let saved = savedReading, saved.building == building, (saved.lookup ?? saved.room) == trimmedRoom {
             Section {
                 LabeledContent("\(saved.building) · \(saved.room)", value: saved.amount)
                     .font(.headline)
@@ -187,7 +190,7 @@ struct NativePowerView: View {
         }
         if let saved = savedReading {
             building = saved.building
-            room = saved.room
+            room = saved.lookup ?? saved.room
         }
     }
 
@@ -221,7 +224,8 @@ struct NativePowerView: View {
                     let value = ElectricityReading(room: reading.room.isEmpty ? target : reading.room,
                                                    building: selected,
                                                    amount: reading.kwhText + "度",
-                                                   date: Date())
+                                                   date: Date(),
+                                                   lookup: target)
                     if let data = try? JSONEncoder().encode(value) {
                         stored = data
                         PocketWidgetBridge.publishPower(amount: value.amount, updatedAt: value.date)
@@ -229,6 +233,8 @@ struct NativePowerView: View {
                 case .ambiguous(let candidates):
                     store.candidates = candidates
                 }
+            } catch is CancellationError {
+                return
             } catch {
                 guard building == selected, trimmedRoom == target else { return }
                 store.message = error.localizedDescription
@@ -459,6 +465,8 @@ private final class PowerStore: ObservableObject {
         do {
             let html = try await fetch(pageRequest(), step: .page)
             buildings = try NativePowerProtocol.parseForm(html).buildings
+        } catch is CancellationError {
+            return
         } catch {
             if reportFailure, !Task.isCancelled { buildingsError = userText(for: error) }
         }
@@ -516,7 +524,11 @@ private final class PowerStore: ObservableObject {
                 throw PowerPageError.formatChanged("学校电费页面返回了无法识别的编码。")
             }
             return html
-        } catch let error as URLError where error.code == .redirectToNonExistentLocation || error.code == .cancelled {
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
+        } catch let error as URLError where error.code == .redirectToNonExistentLocation {
             throw step == .page ? PowerQueryError.authRequired : PowerQueryError.redirected
         } catch let queryError as PowerQueryError {
             throw queryError

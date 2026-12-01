@@ -137,40 +137,32 @@ enum NativePowerProtocol {
     /// 同时给出候选表（`1101`、`商铺101校园文化`）**和**第一间房的电量。只看
     /// `yongdianGrid` 就会把 `1101` 的电量当成 `101` 的结果显示给用户。
     ///
-    /// 所以必须拿“用户输入的房间号”做精确比对：
-    ///  - 候选表里只有一条且与输入完全一致 → 这才是用户要的房间；
-    ///  - 其余情况一律回到 [Outcome.ambiguous]，让用户自己选，绝不代猜。
+    /// 只有房间号或电表编号唯一命中，并与电量表一致时，才返回这块电表的读数。
     static func parseResult(_ html: String, requestedRoom: String) throws -> Outcome {
         let requested = requestedRoom.trimmingCharacters(in: .whitespacesAndNewlines)
         let grid = try parseGrid(html)
         let candidates = parseCandidates(html)
 
         if !candidates.isEmpty {
-            let exact = candidates.filter { $0.room.trimmingCharacters(in: .whitespacesAndNewlines) == requested }
-            let plotted = grid?.reading
-            let consistent = plotted == nil
-                || plotted!.room.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                || plotted!.room.trimmingCharacters(in: .whitespacesAndNewlines) == requested
-            if exact.count == 1, consistent {
-                let hit = exact[0]
-                guard let plotted else { throw PowerPageError.roomNotFound }
-                var reading = Reading(building: hit.building, room: hit.room, systemNo: hit.systemNo,
-                                      kwh: plotted.kwh, kwhText: plotted.kwhText)
-                if plotted.systemNo.isEmpty || plotted.systemNo == hit.systemNo {
-                    let evidence = uniqueRechargeTarget(in: candidates, building: hit.building, room: requested)
-                    if evidence?.systemNo == hit.systemNo { reading.rechargeEvidence = evidence }
-                }
-                return .success(reading)
+            let exact = candidates.filter { $0.room == requested || $0.systemNo == requested }
+            guard exact.count == 1, let hit = exact.first else { return .ambiguous(candidates) }
+            guard let plotted = grid?.reading else { throw PowerPageError.roomNotFound }
+            let uniqueRoom = candidates.lazy.filter { $0.room == hit.room }.count == 1
+            guard plotted.room.isEmpty || plotted.room == hit.room || plotted.room == hit.systemNo,
+                  plotted.systemNo == hit.systemNo || (plotted.systemNo.isEmpty && uniqueRoom) else {
+                return .ambiguous(candidates)
             }
-            // 模糊命中（输入 101、学校给出 1101）必须交给用户确认。
-            return .ambiguous(candidates)
+            var reading = Reading(building: hit.building, room: hit.room, systemNo: hit.systemNo,
+                                  kwh: plotted.kwh, kwhText: plotted.kwhText)
+            reading.rechargeEvidence = uniqueRechargeTarget(in: candidates, building: hit.building, room: requested)
+            return .success(reading)
         }
 
         if let grid {
             let reading = grid.reading
             let trimmed = reading.room.trimmingCharacters(in: .whitespacesAndNewlines)
             // 没有候选表却给了别的房间号，说明学校换了另一间：同样不代猜。
-            if !trimmed.isEmpty, trimmed != requested {
+            if !trimmed.isEmpty, trimmed != requested, reading.systemNo != requested {
                 return .ambiguous([Candidate(systemNo: reading.systemNo,
                                              building: reading.building,
                                              room: reading.room)])

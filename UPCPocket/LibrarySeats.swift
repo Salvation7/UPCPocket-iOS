@@ -15,6 +15,9 @@ private enum SeatBranch: String, CaseIterable, Identifiable {
         url(page: "select", fields: [("id", room.id), ("deptIdEnc", Self.institution),
                                      ("fidEnc", Self.institution), ("day", day)])
     }
+    func contains(_ url: URL) -> Bool {
+        CampusServiceEntry.httpsHost(url) == "office.chaoxing.com" && url.path.hasPrefix("/front/third/apps/\(rawValue)/")
+    }
     private func url(page: String, fields: [(String, String)]) -> URL {
         let all = fields + (self == .qiushi ? [("seatId", "4258")] : [])
         return URL(string: "https://office.chaoxing.com/front/third/apps/\(rawValue)/\(page)?"
@@ -30,6 +33,7 @@ private final class SeatPageSession: NSObject, ObservableObject, WKNavigationDel
     var web: WKWebView { browser.activeWebView }
     @Published var problem: String?
     @Published private(set) var address: String?
+    @Published private(set) var finishedPage: URL?
 
     override init() {
         let config = WKWebViewConfiguration()
@@ -47,6 +51,7 @@ private final class SeatPageSession: NSObject, ObservableObject, WKNavigationDel
         browser.dismissPopups()
         problem = nil
         address = nil
+        finishedPage = nil
         browser.root.load(URLRequest(url: url))
     }
 
@@ -69,7 +74,13 @@ private final class SeatPageSession: NSObject, ObservableObject, WKNavigationDel
     }
     func webViewDidClose(_ webView: WKWebView) { browser.closePopup(webView) }
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        if webView === web { show(webView) }
+        if webView === web {
+            finishedPage = nil
+            show(webView)
+        }
+    }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if webView === web { finishedPage = webView.url }
     }
     private func show(_ page: WKWebView) {
         problem = nil
@@ -106,8 +117,7 @@ private final class SeatPageSession: NSObject, ObservableObject, WKNavigationDel
         let allowed = ["room/list", "room/info", "getdrawseat", "getusedseatnums"]
         guard allowed.contains(endpoint) else { throw CampusSpaceError.invalidResponse }
         let page = web
-        guard let url = page.url, CampusServiceEntry.httpsHost(url) == "office.chaoxing.com",
-              url.path.hasPrefix("/front/third/apps/\(branch.rawValue)/") else { throw CampusSpaceError.loginRequired }
+        guard let url = page.url, branch.contains(url) else { throw CampusSpaceError.loginRequired }
         let query = CampusSpaceHTTP.query(fields)
         let path = "/data/apps/\(branch.rawValue)/\(endpoint)"
         let args: [String: Any] = ["path": post ? path : path + "?" + query, "form": post ? query : ""]
@@ -441,6 +451,7 @@ private struct NativeLibraryRoomsView: View {
     @State private var records = false
     @State private var didSignIn = false
     @State private var verifying = false
+    @State private var triedSharedLogin = false
     @State private var rooms: [SeatRoom]?
     @State private var error: String?
     @State private var revision = UUID()
@@ -491,6 +502,16 @@ private struct NativeLibraryRoomsView: View {
         .navigationTitle(branch.title)
         .environment(\.timeZone, CampusSpaceDate.zone)
         .onChange(of: date) { _, _ in rooms = nil; error = nil; revision = UUID() }
+        .task {
+            guard !triedSharedLogin else { return }
+            triedSharedLogin = true
+            session.open(branch.indexURL)
+        }
+        .onChange(of: session.finishedPage) { _, page in
+            guard !login, !records, !didSignIn, !verifying, let page, branch.contains(page) else { return }
+            verifying = true
+            revision = UUID()
+        }
         .task(id: revision) {
             guard didSignIn || verifying else { return }
             let id = revision
@@ -517,7 +538,11 @@ private struct NativeLibraryRoomsView: View {
                 revision = UUID()
             }
         }
-        .sheet(isPresented: $records, onDismiss: { rooms = nil; revision = UUID() }) {
+        .sheet(isPresented: $records, onDismiss: {
+            rooms = nil
+            if !didSignIn, let page = session.finishedPage, branch.contains(page) { verifying = true }
+            revision = UUID()
+        }) {
             SeatBrowserSheet(session: session, title: "馆方选座与预约", closeTitle: "返回") { records = false }
         }
     }
