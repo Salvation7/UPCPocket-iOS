@@ -255,6 +255,7 @@ private struct PowerRechargePreviewView: View {
     @State private var verifiedTarget: NativePowerProtocol.RechargeTarget?
     @State private var verificationMessage: String?
     @State private var verificationAttempt = 0
+    @State private var showOfficialRecharge = false
 
     var body: some View {
         List {
@@ -307,16 +308,18 @@ private struct PowerRechargePreviewView: View {
                 Text("按校方页面标价 \(unitPrice) 元/度估算。最低 \(NativePowerProtocol.rechargeMinimum) 元，金额须为整数元。")
             }
             Section {
-                Text("当前校方收银台仅显示微信支付，App 内暂不可付款。")
-                    .foregroundStyle(.secondary)
+                Button("打开校方电费充值网页") { showOfficialRecharge = true }
             } header: {
                 Text("付款")
             } footer: {
-                Text("校方页面公布的售电时段为 06:00–22:30。")
+                Text("请在校方网页选择房间并核对金额。校方可能要求微信授权，售电时段为 06:00–22:30。")
             }
         }
         .navigationTitle("电费充值核对")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showOfficialRecharge) {
+            CampusSchoolPage(entry: tangdaowanPowerPage, title: "校方电费充值")
+        }
         .task(id: verificationAttempt) {
             guard verificationAttempt > 0 else { return }
             await verify()

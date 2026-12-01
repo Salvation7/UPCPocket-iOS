@@ -81,6 +81,7 @@ final class SchoolCardStore: ObservableObject {
     private var pageNumber = 0
     private var generation = UUID()
     private var job: Task<Void, Never>?
+    private var jobSection: SchoolCardSection?
     private let session: URLSession
 
     private init() {
@@ -130,7 +131,7 @@ final class SchoolCardStore: ObservableObject {
     }
 
     private func connect(_ checked: String, expectedOwner: String?, expiry: Date, section: SchoolCardSection, month: Date?) {
-        run {
+        run(in: section) {
             let data = try await self.read(.identity, token: checked)
             let id = try SchoolCardProtocol.owner(data)
             try Task.checkCancellation()
@@ -158,7 +159,7 @@ final class SchoolCardStore: ObservableObject {
 
     func refreshBalance() {
         guard let token, let owner else { return }
-        run { try await self.loadBalance(token: token, owner: owner) }
+        run(in: .balance) { try await self.loadBalance(token: token, owner: owner) }
     }
 
     private func loadBalance(token: String, owner: String) async throws {
@@ -173,7 +174,7 @@ final class SchoolCardStore: ObservableObject {
         resetHistory()
         self.month = month
         guard let token else { return }
-        run {
+        run(in: .history) {
             try await self.loadPage(token: token)
             try await self.loadSummary(token: token)
         }
@@ -181,7 +182,7 @@ final class SchoolCardStore: ObservableObject {
 
     func more(all: Bool = false) {
         guard let token, !busy, hasMore else { return }
-        run {
+        run(in: .history) {
             var count = 0
             repeat {
                 try await self.loadPage(token: token)
@@ -225,7 +226,7 @@ final class SchoolCardStore: ObservableObject {
     func prepareRecharge() {
         guard let token, let owner else { return }
         rechargeRules = nil
-        run { try await self.loadRecharge(token: token, owner: owner) }
+        run(in: .recharge) { try await self.loadRecharge(token: token, owner: owner) }
     }
 
     private func loadRecharge(token: String, owner: String) async throws {
@@ -243,7 +244,7 @@ final class SchoolCardStore: ObservableObject {
 
     func checkout(amount: String, ready: @escaping @MainActor (Int64) -> Void) {
         guard let token, let owner, pending == nil, !busy, rechargeRules?.amount(amount) != nil else { return }
-        run {
+        run(in: .recharge) {
             let rules = try await self.loadRules(token: token, owner: owner)
             self.rechargeRules = rules
             guard let valid = rules.amount(amount) else { throw SchoolCardError.amount }
@@ -273,7 +274,7 @@ final class SchoolCardStore: ObservableObject {
 
     func checkOrder() {
         guard let token, let owner, let order = pending?.order, !busy else { return }
-        run { try await self.loadStatus(order: order, token: token, owner: owner) }
+        run(in: .recharge) { try await self.loadStatus(order: order, token: token, owner: owner) }
     }
 
     private func loadStatus(order: String, token: String, owner: String) async throws {
@@ -299,26 +300,32 @@ final class SchoolCardStore: ObservableObject {
         }
     }
 
-    func resetHistory() {
-        cancel()
+    func leave(_ section: SchoolCardSection) {
+        if jobSection == section { cancel() }
+        if section == .history { resetHistory() }
+    }
+
+    private func resetHistory() {
         rows = []
         totals = nil
         total = nil
         hasMore = false
         pageNumber = 0
         month = nil
-        message = nil
     }
 
-    func cancel() {
+    private func cancel() {
         generation = UUID()
         job?.cancel()
         job = nil
+        jobSection = nil
         busy = false
     }
 
     func logout(renewBrowser: Bool = true) {
+        cancel()
         resetHistory()
+        message = nil
         token = nil
         owner = nil
         balance = nil
@@ -331,13 +338,20 @@ final class SchoolCardStore: ObservableObject {
         PocketWidgetBridge.publishBalance(totalCents: nil)
     }
 
-    private func run(_ action: @escaping @MainActor () async throws -> Void) {
+    private func run(in section: SchoolCardSection, _ action: @escaping @MainActor () async throws -> Void) {
         cancel()
         let id = generation
+        jobSection = section
         busy = true
         message = nil
         job = Task {
-            defer { if generation == id { busy = false; job = nil } }
+            defer {
+                if generation == id {
+                    busy = false
+                    job = nil
+                    jobSection = nil
+                }
+            }
             do { try Task.checkCancellation(); try await action() }
             catch {
                 guard generation == id, !Task.isCancelled else { return }

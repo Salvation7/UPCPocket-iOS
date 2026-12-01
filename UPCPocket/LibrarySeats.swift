@@ -33,7 +33,7 @@ private final class SeatPageSession: NSObject, ObservableObject, WKNavigationDel
 
     override init() {
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
+        config.websiteDataStore = CampusIdentity.website
         let root = WKWebView(frame: .zero, configuration: config)
         browser = CampusWebPopupHost(root: root)
         super.init()

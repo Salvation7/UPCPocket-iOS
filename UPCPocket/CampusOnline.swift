@@ -203,6 +203,7 @@ struct CampusServiceSignIn: View {
     let entry: URL
     let verify: @MainActor (CampusReadSession) async throws -> Void
     var automaticallyVerify = false
+    var skip: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var store = CampusIdentity.website
     @State private var isBusinessPage = false
@@ -251,6 +252,9 @@ struct CampusServiceSignIn: View {
                         address = nil
                         reload = UUID()
                     }.disabled(attempt != nil)
+                }
+                ToolbarItem(placement: .bottomBar) {
+                    if let skip { Button("跳过此服务", action: skip) }
                 }
             }
         }

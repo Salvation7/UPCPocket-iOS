@@ -83,10 +83,7 @@ struct SchoolCardView: View {
             if section == .balance { store.refreshBalance() }
             if section == .recharge { store.prepareRecharge() }
         }
-        .onDisappear {
-            if section == .history { store.resetHistory() }
-            else { store.cancel() }
-        }
+        .onDisappear { store.leave(section) }
         .onChange(of: scenePhase) { _, new in
             if section == .recharge, leftForPayment, new == .active {
                 leftForPayment = false

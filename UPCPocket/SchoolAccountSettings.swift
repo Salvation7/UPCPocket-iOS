@@ -49,6 +49,7 @@ struct SchoolAccountSettings: View {
     @State private var linkAfterSchoolLogin = false
     @State private var queuedConnections: [Connection] = []
     @State private var connection: Connection?
+    @State private var skippedConnection = false
 
     var body: some View {
         List {
@@ -111,10 +112,12 @@ struct SchoolAccountSettings: View {
             switch service {
             case .portal:
                 CampusServiceSignIn(session: portalSession, entry: CampusServiceEntry.forms,
-                                    verify: NativePortalView.verify, automaticallyVerify: true)
+                                    verify: NativePortalView.verify, automaticallyVerify: true,
+                                    skip: skipAction(for: service))
             case .shiguang:
                 CampusServiceSignIn(session: shiguangSession, entry: CampusServiceEntry.shiguang,
-                                    verify: NativeShiguangView.verify, automaticallyVerify: true)
+                                    verify: NativeShiguangView.verify, automaticallyVerify: true,
+                                    skip: skipAction(for: service))
             case .card:
                 SchoolCardAccountSignIn { token in
                     card.login(token, section: .balance, month: nil)
@@ -154,9 +157,19 @@ struct SchoolAccountSettings: View {
         connection = queuedConnections.first
     }
 
+    private func skipAction(for service: Connection) -> (() -> Void)? {
+        guard queuedConnections.first == service else { return nil }
+        return {
+            skippedConnection = true
+            connection = nil
+        }
+    }
+
     private func connectionDismissed() {
         guard let previous = queuedConnections.first else { return }
-        if isConnected(previous) {
+        let shouldContinue = skippedConnection || isConnected(previous)
+        skippedConnection = false
+        if shouldContinue {
             queuedConnections.removeFirst()
             connection = queuedConnections.first
         } else {
