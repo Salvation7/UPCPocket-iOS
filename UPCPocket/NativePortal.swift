@@ -132,7 +132,7 @@ struct NativePortalView: View {
                 Button("登录 e 站通") { signIn = true }
             }
             Button("刷新") { refreshID = UUID() }
-            Button { official = true } label: { Label("进入校方平台办理", systemImage: "arrow.up.forward.app") }
+            Button { official = true } label: { Label("从数字石大打开 e 站通", systemImage: "arrow.up.forward.app") }
         }
         .navigationTitle("e 站通").navigationBarTitleDisplayMode(.inline)
         .onChange(of: panel) { _, _ in page = 1; rows = []; total = 0 }
@@ -141,11 +141,17 @@ struct NativePortalView: View {
             if !Task.isCancelled { await load() }
         }
         .sheet(isPresented: $signIn) {
-            CampusServiceSignIn(session: session, entry: CampusServiceEntry.forms, verify: Self.verify)
+            Self.schoolSignIn()
         }
-        .sheet(isPresented: $official) { CampusSchoolPage(entry: CampusServiceEntry.forms, title: "e 站通") }
+        .sheet(isPresented: $official) { CampusSchoolPage(entry: CampusServiceEntry.portal, title: "数字石大") }
         .sheet(item: $selected) { row in NavigationStack { PortalGuide(session: session, item: row) } }
     }
+    static func schoolSignIn(skip: (() -> Void)? = nil) -> CampusServiceSignIn {
+        CampusServiceSignIn(session: .portal, entry: CampusServiceEntry.portal, verify: Self.verify,
+                            automaticallyVerify: true, skip: skip,
+                            entryInstruction: "在数字石大打开「e站通」以关联学校账号。")
+    }
+
     static func verify(_ candidate: CampusReadSession) async throws {
         let data = try await candidate.read("/site/my-task/todo", query: [
             .init(name: "p", value: "1"), .init(name: "page_size", value: "1"), .init(name: "status", value: "1")

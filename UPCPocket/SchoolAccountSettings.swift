@@ -111,9 +111,7 @@ struct SchoolAccountSettings: View {
         .sheet(item: $connection, onDismiss: connectionDismissed) { service in
             switch service {
             case .portal:
-                CampusServiceSignIn(session: portalSession, entry: CampusServiceEntry.forms,
-                                    verify: NativePortalView.verify, automaticallyVerify: true,
-                                    skip: skipAction(for: service))
+                NativePortalView.schoolSignIn(skip: skipAction(for: service))
             case .shiguang:
                 CampusServiceSignIn(session: shiguangSession, entry: CampusServiceEntry.shiguang,
                                     verify: NativeShiguangView.verify, automaticallyVerify: true,

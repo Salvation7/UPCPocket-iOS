@@ -204,6 +204,7 @@ struct CampusServiceSignIn: View {
     let verify: @MainActor (CampusReadSession) async throws -> Void
     var automaticallyVerify = false
     var skip: (() -> Void)? = nil
+    var entryInstruction: String? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var store = CampusIdentity.website
     @State private var isBusinessPage = false
@@ -217,6 +218,9 @@ struct CampusServiceSignIn: View {
         NavigationStack {
             VStack(spacing: 0) {
                 if let address { Text(address).font(.caption).foregroundStyle(.secondary).padding(.vertical, 4) }
+                if let entryInstruction, !isBusinessPage {
+                    Text(entryInstruction).font(.footnote).foregroundStyle(.secondary).padding(8)
+                }
                 if let message { Text(message).font(.footnote).padding(8) }
                 if loading { ProgressView("正在打开学校登录").padding(8) }
                 CampusSchoolBrowser(
