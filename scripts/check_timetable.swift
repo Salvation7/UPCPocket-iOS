@@ -55,14 +55,14 @@ struct TimetableRegression {
         var newLogin = SchoolTimetableCache(sessionID: bob, index: index)
         precondition(!newLogin.put(week, from: alice) && newLogin.weeks.isEmpty)
         precondition(cache.put(empty, from: alice) && cache.weeks.count == 1)
-        precondition(SchoolTimetableEndpoint.allowsDocument(SchoolTimetableEndpoint.login))
-        precondition(SchoolTimetableEndpoint.allowsDocument(SchoolTimetableEndpoint.page))
-        precondition(SchoolTimetableEndpoint.allowsDocument(URL(string: "https://cas.upc.edu.cn/auth/continue")!))
-        precondition(SchoolTimetableEndpoint.allowsDocument(URL(string: "https://app.upc.edu.cn/other")!))
+        precondition(!SchoolTimetableEndpoint.isSchedulePage(SchoolTimetableEndpoint.login))
+        precondition(SchoolTimetableEndpoint.isSchedulePage(SchoolTimetableEndpoint.page))
+        precondition(!SchoolTimetableEndpoint.isSchedulePage(URL(string: "https://cas.upc.edu.cn/auth/continue")!))
+        precondition(!SchoolTimetableEndpoint.isSchedulePage(URL(string: "https://app.upc.edu.cn/other")!))
         for url in ["https://cas.upc.edu.cn.invalid/cas/login", "https://cas.upc.edu.cn:4430/cas/login",
                     "https://name@cas.upc.edu.cn/cas/login", "http://app.upc.edu.cn/site/weekschedule/index",
                     "https://app.upc.edu.cn/site/weekschedule/%2e%2e/index"] {
-            precondition(!SchoolTimetableEndpoint.allowsDocument(URL(string: url)!))
+            precondition(!SchoolTimetableEndpoint.isSchedulePage(URL(string: url)!))
         }
         print("Timetable protocol, offline cache, session isolation and navigation checks passed")
     }

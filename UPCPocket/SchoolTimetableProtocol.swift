@@ -20,14 +20,14 @@ enum SchoolTimetableEndpoint {
     static let week = URL(string: "https://app.upc.edu.cn/timetable/wap/default/get-datatmp")!
     static let login = URL(string: "https://cas.upc.edu.cn/cas/login?service=https://app.upc.edu.cn/a_upc/api/cas/login?redirect=https%3A%2F%2Fapp.upc.edu.cn%2Fsite%2Fweekschedule%2Findex&from=wap&noAutoRedirect=1")!
 
-    static func allowsDocument(_ url: URL) -> Bool {
+    static func isSchedulePage(_ url: URL) -> Bool {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              parts.scheme?.lowercased() == "https", parts.user == nil, parts.password == nil,
+              parts.scheme?.lowercased() == "https", parts.host?.lowercased() == "app.upc.edu.cn",
+              parts.user == nil, parts.password == nil,
               parts.port == nil || parts.port == 443,
               !parts.path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }),
               !parts.path.contains("\\") else { return false }
-        let host = parts.host?.lowercased()
-        return host == "cas.upc.edu.cn" || host == "app.upc.edu.cn"
+        return parts.path.hasPrefix("/site/weekschedule/") || parts.path.hasPrefix("/timetable/wap/default/")
     }
 }
 

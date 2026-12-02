@@ -1,13 +1,12 @@
 import SwiftUI
 import Foundation
-import WebKit
-import UIKit
 
 private struct ElectricityReading: Codable {
     let room: String
     let building: String
     let amount: String
     let date: Date
+    let lookup: String?
 }
 
 private struct PowerInput: Codable {
@@ -17,7 +16,7 @@ private struct PowerInput: Codable {
     var isEmpty: Bool { building.isEmpty && room.isEmpty }
 }
 
-private let tangdaowanPowerPage = URL(string: "http://dfcz.upc.edu.cn/ShiYou/Default.aspx")!
+private let tangdaowanPowerPage = URL(string: "http://dfcz.upc.edu.cn/ShiYou/Default.aspx?code=0")!
 
 struct NativePowerView: View {
     @AppStorage("pocket.preferredCampus") private var preferred = "唐岛湾"
@@ -55,9 +54,9 @@ struct NativePowerView: View {
                 PocketWidgetBridge.publishPower(amount: saved.amount, updatedAt: saved.date)
             }
         }
-        .task(id: campus) {
-            guard campus == "唐岛湾", store.buildings.isEmpty, !store.loadingBuildings else { return }
-            await store.loadBuildings()
+        .onChange(of: campus, initial: true) { _, selectedCampus in
+            guard selectedCampus == "唐岛湾", store.buildings.isEmpty else { return }
+            Task { await store.loadBuildings() }
         }
     }
 
@@ -78,7 +77,7 @@ struct NativePowerView: View {
             }
             .pickerStyle(.menu)
             .disabled(store.buildings.isEmpty || store.working)
-            .onChange(of: store.buildings) { _, items in
+            .onChange(of: store.buildings, initial: true) { _, items in
                 if building.isEmpty, let first = items.first { building = first }
             }
             if store.loadingBuildings {
@@ -97,7 +96,7 @@ struct NativePowerView: View {
                 Text("上次保存的楼号不在学校当前列表里，请重新选择。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
-            TextField("本人房间号", text: $room)
+            TextField("本人房间号或电表编号", text: $room)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .disabled(store.working)
@@ -146,16 +145,18 @@ struct NativePowerView: View {
                         Text("\(candidate.building) · 编号 \(candidate.systemNo)")
                             .font(.footnote).foregroundStyle(.secondary)
                         Button("选择") {
-                            room = candidate.room
+                            if store.buildings.contains(candidate.building) { building = candidate.building }
+                            room = candidate.systemNo
                             store.candidates = []
                             store.message = nil
                         }
+                        .disabled(candidate.systemNo.isEmpty)
                     }
                 }
             }
         }
 
-        if let saved = savedReading, saved.building == building, saved.room == room {
+        if let saved = savedReading, saved.building == building, (saved.lookup ?? saved.room) == trimmedRoom {
             Section {
                 LabeledContent("\(saved.building) · \(saved.room)", value: saved.amount)
                     .font(.headline)
@@ -189,7 +190,7 @@ struct NativePowerView: View {
         }
         if let saved = savedReading {
             building = saved.building
-            room = saved.room
+            room = saved.lookup ?? saved.room
         }
     }
 
@@ -223,7 +224,8 @@ struct NativePowerView: View {
                     let value = ElectricityReading(room: reading.room.isEmpty ? target : reading.room,
                                                    building: selected,
                                                    amount: reading.kwhText + "度",
-                                                   date: Date())
+                                                   date: Date(),
+                                                   lookup: target)
                     if let data = try? JSONEncoder().encode(value) {
                         stored = data
                         PocketWidgetBridge.publishPower(amount: value.amount, updatedAt: value.date)
@@ -231,6 +233,8 @@ struct NativePowerView: View {
                 case .ambiguous(let candidates):
                     store.candidates = candidates
                 }
+            } catch is CancellationError {
+                return
             } catch {
                 guard building == selected, trimmedRoom == target else { return }
                 store.message = error.localizedDescription
@@ -257,6 +261,7 @@ private struct PowerRechargePreviewView: View {
     @State private var verifiedTarget: NativePowerProtocol.RechargeTarget?
     @State private var verificationMessage: String?
     @State private var verificationAttempt = 0
+    @State private var showOfficialRecharge = false
 
     var body: some View {
         List {
@@ -309,16 +314,18 @@ private struct PowerRechargePreviewView: View {
                 Text("按校方页面标价 \(unitPrice) 元/度估算。最低 \(NativePowerProtocol.rechargeMinimum) 元，金额须为整数元。")
             }
             Section {
-                Text("当前校方收银台仅显示微信支付，App 内暂不可付款。")
-                    .foregroundStyle(.secondary)
+                Button("打开校方电费充值网页") { showOfficialRecharge = true }
             } header: {
                 Text("付款")
             } footer: {
-                Text("校方页面公布的售电时段为 06:00–22:30。")
+                Text("请在校方网页选择房间并核对金额。校方可能要求微信授权，售电时段为 06:00–22:30。")
             }
         }
         .navigationTitle("电费充值核对")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showOfficialRecharge) {
+            CampusSchoolPage(entry: tangdaowanPowerPage, title: "校方电费充值")
+        }
         .task(id: verificationAttempt) {
             guard verificationAttempt > 0 else { return }
             await verify()
@@ -343,79 +350,85 @@ private struct PowerRechargePreviewView: View {
 
 private struct GuzhenkouPowerView: View {
     private static let powerPage = URL(string: CampusWebPage.guzhenkouPower.address)!
-    private static let webVPN = URL(string: "https://webvpn.upc.edu.cn/users/sign_in")!
 
-    @State private var website = WKWebsiteDataStore.nonPersistent()
-    @State private var viaWebVPN = false
+    @State private var website = CampusIdentity.website
     @State private var loading = true
     @State private var failure: String?
+    @State private var currentAddress: String?
     @State private var loadID = UUID()
+    @State private var offersSafari = false
+    @State private var showingSafari = false
 
     var body: some View {
-        let entry = viaWebVPN ? Self.webVPN : Self.powerPage
         VStack(spacing: 0) {
             HStack {
-                Text(viaWebVPN ? "学校 WebVPN" : "古镇口电费")
-                    .font(.subheadline.weight(.medium))
-                    .accessibilityIdentifier("power.guzhenkou.page")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("古镇口电费")
+                        .font(.subheadline.weight(.medium))
+                        .accessibilityIdentifier("power.guzhenkou.page")
+                    if let currentAddress {
+                        Text(currentAddress).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 Spacer()
-                Button("重新加载", systemImage: "arrow.clockwise") { reload(viaWebVPN: viaWebVPN) }
+                Button("重新加载", systemImage: "arrow.clockwise", action: reload)
                     .labelStyle(.iconOnly)
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 8)
-            if viaWebVPN {
-                HStack {
-                    Text("登录后，在资源访问框粘贴电费网址。也可以输入 gzkdf.upc.edu.cn。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                    Spacer()
-                    Button("复制网址") { UIPasteboard.general.string = Self.powerPage.absoluteString }
-                        .font(.footnote)
-                }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 8)
+            if let failure, currentAddress != nil {
+                failureNotice(failure).padding(8)
             }
             ZStack {
                 CampusSchoolBrowser(
-                    entry: entry, hosts: Set(entry.host.map { [$0] } ?? []), website: website,
-                    signInHosts: viaWebVPN ? CampusServiceEntry.signInHosts : []
-                ) { _ in
-                    loading = false
-                    failure = nil
-                } onError: { message in
-                    loading = false
-                    failure = message
-                }
+                    entry: Self.powerPage, website: website,
+                    onLoad: { url in
+                        loading = false
+                        failure = nil
+                        offersSafari = false
+                        currentAddress = CampusServiceEntry.displayAddress(url)
+                    }, onError: { message in
+                        loading = false
+                        failure = message
+                        offersSafari = false
+                    }, onHTTPSFailure: { host in
+                        offersSafari = host.lowercased() == Self.powerPage.host
+                    }
+                )
                 .id(loadID)
-                .opacity(failure == nil ? 1 : 0)
+                .opacity(failure == nil || currentAddress != nil ? 1 : 0)
                 if loading {
                     ProgressView("正在打开学校网页")
                         .padding()
                         .background(.regularMaterial, in: .rect(cornerRadius: 12))
+                        .allowsHitTesting(false)
                 }
-                if let failure {
-                    VStack(spacing: 12) {
-                        Text(failure).font(.footnote).foregroundStyle(.secondary)
-                        if !viaWebVPN {
-                            Button("通过学校 WebVPN 打开") { reload(viaWebVPN: true) }
-                        }
-                    }
-                    .multilineTextAlignment(.center)
-                    .padding(24)
+                if let failure, currentAddress == nil {
+                    failureNotice(failure).padding(24)
                 }
             }
-            if viaWebVPN {
-                Button("返回电费网页") { reload(viaWebVPN: false) }
-                    .font(.footnote)
-                    .padding(8)
+        }
+        .sheet(isPresented: $showingSafari) {
+            CampusBrowser(url: Self.powerPage).ignoresSafeArea()
+        }
+    }
+
+    private func failureNotice(_ message: String) -> some View {
+        VStack(spacing: 12) {
+            Text(message).font(.footnote).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            if offersSafari {
+                Button("在 App 内用 Safari 打开") { showingSafari = true }
+                    .accessibilityIdentifier("power.guzhenkou.safari")
             }
         }
     }
 
-    private func reload(viaWebVPN: Bool) {
-        self.viaWebVPN = viaWebVPN
+    private func reload() {
         loading = true
         failure = nil
+        offersSafari = false
+        currentAddress = nil
         loadID = UUID()
     }
 }
@@ -442,6 +455,11 @@ private final class PowerRedirectBlocker: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)
+    }
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        CampusServerTrust.complete(challenge, completionHandler)
     }
 }
 
@@ -474,6 +492,8 @@ private final class PowerStore: ObservableObject {
         do {
             let html = try await fetch(pageRequest(), step: .page)
             buildings = try NativePowerProtocol.parseForm(html).buildings
+        } catch is CancellationError {
+            return
         } catch {
             if reportFailure, !Task.isCancelled { buildingsError = userText(for: error) }
         }
@@ -531,7 +551,11 @@ private final class PowerStore: ObservableObject {
                 throw PowerPageError.formatChanged("学校电费页面返回了无法识别的编码。")
             }
             return html
-        } catch let error as URLError where error.code == .redirectToNonExistentLocation || error.code == .cancelled {
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
+        } catch let error as URLError where error.code == .redirectToNonExistentLocation {
             throw step == .page ? PowerQueryError.authRequired : PowerQueryError.redirected
         } catch let queryError as PowerQueryError {
             throw queryError

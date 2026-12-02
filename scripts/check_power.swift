@@ -135,7 +135,24 @@ enum PowerFixture {
         precondition(NativePowerProtocol.rechargeTarget(exactResult, requestedBuilding: building, requestedRoom: "1101") == exactMeter)
         precondition(NativePowerProtocol.rechargeTarget(exactResult, requestedBuilding: "02号楼(2)", requestedRoom: "1101") == nil)
         let byMeter = try! NativePowerProtocol.parseResult(exactHTML, requestedRoom: exactMeter.systemNo)
+        guard case .success(let meterReading) = byMeter else { fatalError("Selecting an exact meter must return its reading") }
+        precondition(meterReading.room == exactMeter.room && meterReading.systemNo == exactMeter.systemNo)
         precondition(NativePowerProtocol.rechargeTarget(byMeter, requestedBuilding: building, requestedRoom: exactMeter.systemNo) == exactMeter)
+        let meterOnly = try! NativePowerProtocol.parseResult(
+            successPage("17.34度", systemNo: exactMeter.systemNo, room: exactMeter.room),
+            requestedRoom: exactMeter.systemNo)
+        guard case .success(let meterOnlyReading) = meterOnly else { fatalError("The grid can also confirm the selected meter") }
+        precondition(meterOnlyReading.room == exactMeter.room && meterOnlyReading.kwhText == "17.34")
+        let mismatchedMeter = try! NativePowerProtocol.parseResult(
+            successPage("17.34度", systemNo: "0000000002", room: exactMeter.room)
+                + ambiguousPage([(exactMeter.systemNo, building, exactMeter.room)]),
+            requestedRoom: exactMeter.systemNo)
+        guard case .ambiguous = mismatchedMeter else { fatalError("A different meter must never supply the selected reading") }
+        let duplicateRoom = try! NativePowerProtocol.parseResult(
+            successPage("17.34度", systemNo: "", room: exactMeter.room)
+                + ambiguousPage([(exactMeter.systemNo, building, exactMeter.room), ("0000000002", building, exactMeter.room)]),
+            requestedRoom: exactMeter.systemNo)
+        guard case .ambiguous = duplicateRoom else { fatalError("A shared room label cannot identify the selected meter") }
         let gridOnly = try! NativePowerProtocol.parseResult(successPage("17.34度", room: ""), requestedRoom: "1101")
         precondition(NativePowerProtocol.rechargeTarget(gridOnly, requestedBuilding: building, requestedRoom: "1101") == nil)
         let collision = try! NativePowerProtocol.parseResult(

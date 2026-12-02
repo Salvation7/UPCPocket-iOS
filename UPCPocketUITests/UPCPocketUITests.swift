@@ -217,7 +217,25 @@ final class UPCPocketUITests: XCTestCase {
         XCTAssertTrue(reveal(card, in: app))
         guard tapNavigation(card) else { return }
         let entry = app.descendants(matching: .any).matching(identifier: "school-card.open").firstMatch
-        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        guard tapNavigation(entry) else { return }
+        let close = app.buttons["school-card.web.close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 8))
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
+    @MainActor
+    func testCampusAccountConnectionsAreInHomeSettings() {
+        let app = XCUIApplication()
+        app.launch()
+
+        guard tapNavigation(app.buttons["home-settings"].firstMatch),
+              tapNavigation(app.buttons["学校账号"].firstMatch) else { return }
+        XCTAssertTrue(app.buttons["school-account.sign-in"].waitForExistence(timeout: 5))
+        for service in ["portal", "shiguang", "card"] {
+            let connection = app.descendants(matching: .any)
+                .matching(identifier: "school-account.connection.\(service)").firstMatch
+            XCTAssertTrue(connection.waitForExistence(timeout: 5), "Missing account connection for \(service)")
+        }
     }
 
     @MainActor

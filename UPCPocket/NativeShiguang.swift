@@ -35,6 +35,10 @@ private final class ActivityHTMLReader: NSObject, WKNavigationDelegate {
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         ready?.resume(throwing: CampusOnlineFailure.unavailable); ready = nil
     }
+    func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
+                 completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        CampusServerTrust.complete(challenge, completionHandler)
+    }
     func decode(_ data: Data, kind: String) async throws -> [String: Any] {
         guard let html = String(data: data, encoding: .utf8) else { throw CampusOnlineFailure.changed }
         if let json = try? JSONSerialization.jsonObject(with: data) as? [String:Any],
@@ -143,7 +147,7 @@ private final class ActivityHTMLReader: NSObject, WKNavigationDelegate {
 }
 
 struct NativeShiguangView: View {
-    @StateObject private var session = CampusReadSession(host: "dekt.upc.edu.cn")
+    @ObservedObject private var session = CampusReadSession.shiguang
     @State private var tab = ActivityTab.all
     @State private var keyword = ""
     @State private var filter = ""
@@ -214,7 +218,7 @@ struct NativeShiguangView: View {
         }
         .sheet(item: $active) { item in NavigationStack { ActivityDetails(session: session, item: item) } }
     }
-    private static func verify(_ candidate: CampusReadSession) async throws {
+    static func verify(_ candidate: CampusReadSession) async throws {
         let data = try await candidate.read("/reportCardMng/reportCardMngFront!jumpReportCardFirstForWeb.action")
         _ = try await ActivityHTMLReader().decode(data, kind: "summary")
     }

@@ -25,7 +25,7 @@ let messages = [];
 let requests = 0;
 const window = {
     webkit: { messageHandlers: { libraryRecords: { postMessage(m) { messages.push(m); } } } },
-    fetch(_input, opts) { requests++; return Promise.resolve(new Response(opts.testBody)); },
+    fetch(_input, opts) { requests++; return Promise.resolve(new Response(opts.testBody, { status: opts.testStatus })); },
 };
 class XHR {
     open() {}
@@ -35,9 +35,9 @@ vm.runInNewContext(embedded("LibrarySeats.swift", "recordObserver"), {
     window, location: new URL(origin + "/libseat/"), URL, XMLHttpRequest: XHR,
 });
 const row = { id:1, loc:"A12", date:"2026-11-25", begin:"08:00", end:"10:00", privateField:"fixture" };
-async function read(path, result, method = "GET") {
+async function read(path, result, method = "GET", testStatus = 200) {
     const payload = JSON.stringify(result);
-    const outer = await window.fetch(path, {method, testBody:payload});
+    const outer = await window.fetch(path, {method, testBody:payload, testStatus});
     assert.equal(await outer.text(), payload);
     await new Promise(resolve => setImmediate(resolve));
 }
@@ -70,4 +70,17 @@ assert.equal(messages[2].items[0].col, 2);
 assert.ok(!JSON.stringify(messages[2]).includes("fixture"));
 await read("/rest/v2/searchSeats/2026-11-26/480/600", {data:{seats:[]}});
 assert.equal(messages[3].scope, "2026-11-26 · 08:00–10:00");
+assert.equal(messages[3].items.length, 0);
+await read("/rest/v2/room/layoutByDate/2/2026-11-26", {code:"20",status:"fail",data:null,message:"fixture"});
+assert.equal(messages[4].httpStatus, 200);
+assert.equal(messages[4].root.code, "20");
+assert.equal(messages[4].root.status, "fail");
+assert.equal(messages[4].items, undefined);
+assert.ok(!JSON.stringify(messages[4]).includes("fixture"));
+await read("/rest/v2/searchSeats/2026-11-26/480/600", {}, "GET", 429);
+assert.equal(messages[5].httpStatus, 429);
+assert.equal(messages[5].items, undefined);
+await read("/rest/v2/room/layoutByDate/2/2026-11-26", {code:0,status:"success",data:{layout:{}}});
+assert.equal(messages[6].root.code, 0);
+assert.equal(messages[6].items.length, 0);
 console.log("Shiguang times and authorized library records, seat maps and time search passed.");

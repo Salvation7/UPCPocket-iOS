@@ -2,7 +2,7 @@ import Foundation
 import CoreGraphics
 
 enum CampusSpaceError: LocalizedError {
-    case invalidResponse, loginRequired, unavailable, rateLimited
+    case invalidResponse, loginRequired, unavailable, rateLimited, libraryRequestRejected
 
     var errorDescription: String? {
         switch self {
@@ -10,6 +10,7 @@ enum CampusSpaceError: LocalizedError {
         case .loginRequired: return "请先完成学校登录，再重新查询。"
         case .unavailable: return "学校服务暂时无法访问，请检查网络后重试。"
         case .rateLimited: return "学校服务提示请求过于频繁，请稍后再查。"
+        case .libraryRequestRejected: return "馆方拒绝了本次查询，请在馆方页面查看提示后重试。"
         }
     }
 }
@@ -110,13 +111,7 @@ struct LibraryReservationRecord: Identifiable {
     let status: String?
 
     static func parse(_ root: [String: Any], history: Bool) throws -> [Self] {
-        let code = CampusSpaceFields.field(root, "code")
-        if code == "12" { throw CampusSpaceError.loginRequired }
-        guard code == nil || ["0", "200"].contains(code!) else { throw CampusSpaceError.unavailable }
-        if let status = CampusSpaceFields.field(root, "status")?.lowercased(),
-           !["1", "true", "success"].contains(status) { throw CampusSpaceError.unavailable }
-        if let success = CampusSpaceFields.field(root, "success")?.lowercased(),
-           !["1", "true"].contains(success) { throw CampusSpaceError.unavailable }
+        try CampusSeatProtocol.validateTangdaowanResponse(root)
         guard let data = root["data"] else { throw CampusSpaceError.invalidResponse }
         if !history, data is NSNull { return [] }
         let value: Any? = history ? (data as? [String: Any])?["reservations"] : data
@@ -161,6 +156,35 @@ struct RoomLayout {
 
 enum CampusSeatProtocol {
     typealias Object = [String: Any]
+
+    static func chaoxingData(_ root: Object) throws -> Any {
+        if root["success"] as? Bool == false, let message = root["msg"] as? String,
+           message.contains("未登录") { throw CampusSpaceError.loginRequired }
+        guard root["success"] as? Bool == true, let data = root["data"] else {
+            throw CampusSpaceError.unavailable
+        }
+        return data
+    }
+
+    static func validateTangdaowanResponse(_ root: Object) throws {
+        if let code = CampusSpaceFields.field(root, "code") {
+            if code == "12" { throw CampusSpaceError.loginRequired }
+            guard ["0", "200"].contains(code) else { throw CampusSpaceError.libraryRequestRejected }
+        }
+        if let status = CampusSpaceFields.field(root, "status")?.lowercased(),
+           !["1", "true", "success"].contains(status) { throw CampusSpaceError.libraryRequestRejected }
+        if let success = CampusSpaceFields.field(root, "success")?.lowercased(),
+           !["1", "true"].contains(success) { throw CampusSpaceError.libraryRequestRejected }
+    }
+
+    static func tangdaowanSeats(_ root: Object, status: Int, items: Any?) throws -> [Object] {
+        if [401, 403].contains(status) { throw CampusSpaceError.loginRequired }
+        if status == 429 { throw CampusSpaceError.rateLimited }
+        guard status == 200 else { throw CampusSpaceError.unavailable }
+        try validateTangdaowanResponse(root)
+        guard let rows = items as? [Object], rows.count <= 4000 else { throw CampusSpaceError.invalidResponse }
+        return rows
+    }
 
     static func integer(_ row: Object, _ key: String) -> Int? { CampusSpaceFields.field(row, key).flatMap(Int.init) }
     static func decimal(_ row: Object, _ key: String) -> Double? {

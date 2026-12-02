@@ -27,15 +27,31 @@ enum PortalData {
         let text = string(raw)
         guard !text.isEmpty, text.utf8.count <= 4096, !text.contains("\\"),
               let url = URL(string: text, relativeTo: CampusServiceEntry.forms)?.absoluteURL,
-              CampusServiceEntry.httpsHost(url) == "service.upc.edu.cn",
+              let host = CampusServiceEntry.httpsHost(url),
               let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              parts.fragment == nil, parts.percentEncodedPath.hasPrefix("/v2/"),
+              parts.fragment == nil,
               !parts.path.split(separator: "/").contains(".."),
-              !parts.percentEncodedPath.lowercased().contains("%"),
-              (parts.queryItems ?? []).allSatisfy({ item in
-                  ["id", "app_id", "appId", "form_id", "formId"].contains(item.name) &&
-                  item.value.map { !$0.isEmpty && $0.utf8.allSatisfy { (48...57).contains($0) } } == true
-              }) else { return nil }
+              !parts.percentEncodedPath.contains("%") else { return nil }
+
+        let query = parts.queryItems ?? []
+        guard query.allSatisfy({ item in
+            item.value.map { !$0.isEmpty && $0.utf8.allSatisfy { (48...57).contains($0) } } == true
+        }) else { return nil }
+
+        let path = parts.percentEncodedPath
+        let queryNames = query.map(\.name)
+        switch host {
+        case "service.upc.edu.cn":
+            guard path.hasPrefix("/v2/"),
+                  queryNames.allSatisfy({ ["id", "app_id", "appId", "form_id", "formId"].contains($0) }) else { return nil }
+        case "service5.upc.edu.cn":
+            guard ["/fe/taskCenter/matterApplication", "/fe/site/matterDetails"].contains(path),
+                  queryNames == ["app_id"] else { return nil }
+        case "ims-io.upc.edu.cn":
+            guard path == "/Main/LeftMenuT.do", queryNames == ["functionCode"] else { return nil }
+        default:
+            return nil
+        }
         return url
     }
 
@@ -72,7 +88,7 @@ enum PortalData {
 }
 
 struct NativePortalView: View {
-    @StateObject private var session = CampusReadSession(host: "service.upc.edu.cn")
+    @ObservedObject private var session = CampusReadSession.portal
     @State private var panel = PortalPanel.catalog
     @State private var keyword = ""
     @State private var page = 1
@@ -116,7 +132,7 @@ struct NativePortalView: View {
                 Button("登录 e 站通") { signIn = true }
             }
             Button("刷新") { refreshID = UUID() }
-            Button { official = true } label: { Label("进入校方平台办理", systemImage: "arrow.up.forward.app") }
+            Button { official = true } label: { Label("从数字石大打开 e 站通", systemImage: "arrow.up.forward.app") }
         }
         .navigationTitle("e 站通").navigationBarTitleDisplayMode(.inline)
         .onChange(of: panel) { _, _ in page = 1; rows = []; total = 0 }
@@ -125,12 +141,18 @@ struct NativePortalView: View {
             if !Task.isCancelled { await load() }
         }
         .sheet(isPresented: $signIn) {
-            CampusServiceSignIn(session: session, entry: CampusServiceEntry.forms, verify: Self.verify)
+            Self.schoolSignIn()
         }
-        .sheet(isPresented: $official) { CampusSchoolPage(entry: CampusServiceEntry.forms, title: "e 站通") }
+        .sheet(isPresented: $official) { CampusSchoolPage(entry: CampusServiceEntry.portal, title: "数字石大") }
         .sheet(item: $selected) { row in NavigationStack { PortalGuide(session: session, item: row) } }
     }
-    private static func verify(_ candidate: CampusReadSession) async throws {
+    static func schoolSignIn(skip: (() -> Void)? = nil) -> CampusServiceSignIn {
+        CampusServiceSignIn(session: .portal, entry: CampusServiceEntry.portal, verify: Self.verify,
+                            automaticallyVerify: true, skip: skip,
+                            entryInstruction: "在数字石大打开「e站通」以关联学校账号。")
+    }
+
+    static func verify(_ candidate: CampusReadSession) async throws {
         let data = try await candidate.read("/site/my-task/todo", query: [
             .init(name: "p", value: "1"), .init(name: "page_size", value: "1"), .init(name: "status", value: "1")
         ])
@@ -192,7 +214,9 @@ private struct PortalGuide: View {
         .navigationTitle("办事指南").navigationBarTitleDisplayMode(.inline)
         .toolbar { Button("返回") { dismiss() } }
         .sheet(isPresented: $apply) {
-            CampusSchoolPage(entry: destination, title: "校方办理", item: item.title)
+            // The IMS entry can redirect through CAS logout before continuing.
+            CampusSchoolPage(entry: destination, title: "校方办理", item: item.title,
+                             isolatesSession: CampusServiceEntry.httpsHost(destination) == "ims-io.upc.edu.cn")
         }
         .task {
             guard let id = item.serviceID else { return }

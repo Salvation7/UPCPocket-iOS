@@ -260,7 +260,13 @@ struct TimetableLoginSheet: View {
                     Text(message).font(.callout).padding(8)
                 }
                 if store.busy { ProgressView("验证课表会话").padding(6) }
-                TimetableSchoolBrowser(website: website, complete: verify, failure: { webError = $0 }).id(browserID)
+                CampusSchoolBrowser(
+                    entry: SchoolTimetableEndpoint.login, website: website,
+                    onLoad: { _ in webError = nil }, onError: { webError = $0 },
+                    onFinish: { url in
+                        if SchoolTimetableEndpoint.isSchedulePage(url) { verify() }
+                    }
+                ).id(browserID)
             }
             .navigationTitle("学校统一身份认证").navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -277,63 +283,6 @@ struct TimetableLoginSheet: View {
     private func verify() {
         website.httpCookieStore.getAllCookies { cookies in
             Task { @MainActor in store.verify(cookies, login: id) }
-        }
-    }
-}
-
-private struct TimetableSchoolBrowser: UIViewRepresentable {
-    let website: WKWebsiteDataStore
-    let complete: () -> Void
-    let failure: (String) -> Void
-
-    func makeCoordinator() -> Coordinator { Coordinator(complete: complete, failure: failure) }
-    func makeUIView(context: Context) -> WKWebView {
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = website
-        let view = WKWebView(frame: .zero, configuration: configuration)
-        view.navigationDelegate = context.coordinator
-        view.allowsLinkPreview = false
-        view.load(URLRequest(url: SchoolTimetableEndpoint.login))
-        return view
-    }
-    func updateUIView(_ view: WKWebView, context: Context) {}
-    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
-        view.stopLoading()
-        view.navigationDelegate = nil
-    }
-
-    final class Coordinator: NSObject, WKNavigationDelegate {
-        let complete: () -> Void
-        let failure: (String) -> Void
-        init(complete: @escaping () -> Void, failure: @escaping (String) -> Void) {
-            self.complete = complete
-            self.failure = failure
-        }
-        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
-                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            guard navigationAction.request.url.map(SchoolTimetableEndpoint.allowsDocument) == true else {
-                decisionHandler(.cancel)
-                if navigationAction.targetFrame?.isMainFrame != false { failure("这个页面不在学校课表登录范围内。") }
-                return
-            }
-            if navigationAction.targetFrame == nil {
-                decisionHandler(.cancel)
-                if navigationAction.request.httpMethod == "GET" { webView.load(navigationAction.request) }
-            } else {
-                decisionHandler(.allow)
-            }
-        }
-        func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
-                     decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
-            decisionHandler(navigationResponse.canShowMIMEType && navigationResponse.response.url.map(SchoolTimetableEndpoint.allowsDocument) == true ? .allow : .cancel)
-        }
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            guard let url = webView.url, SchoolTimetableEndpoint.allowsDocument(url), url.host == "app.upc.edu.cn",
-                  url.path.hasPrefix("/site/weekschedule/") || url.path.hasPrefix("/timetable/wap/default/") else { return }
-            complete()
-        }
-        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-            if (error as NSError).code != NSURLErrorCancelled { failure("无法打开学校登录页，请检查网络后重新打开。") }
         }
     }
 }
