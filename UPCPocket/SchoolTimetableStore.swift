@@ -96,6 +96,11 @@ private final class TimetableRedirectBlocker: NSObject, URLSessionTaskDelegate {
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)
     }
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        CampusServerTrust.complete(challenge, completionHandler)
+    }
 }
 
 private final class TimetableTransport {

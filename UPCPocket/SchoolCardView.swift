@@ -505,6 +505,10 @@ private struct CardWebView: UIViewRepresentable {
         }
 
         func webViewDidClose(_ webView: WKWebView) { browser?.closePopup(webView) }
+        func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
+                     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+            CampusServerTrust.complete(challenge, completionHandler)
+        }
 
         private func report(_ message: String, stage: String, url: URL?, previous: URL? = nil) {
             guard parent.error == nil else { return }

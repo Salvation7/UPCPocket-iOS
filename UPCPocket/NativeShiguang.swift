@@ -35,6 +35,10 @@ private final class ActivityHTMLReader: NSObject, WKNavigationDelegate {
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         ready?.resume(throwing: CampusOnlineFailure.unavailable); ready = nil
     }
+    func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
+                 completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        CampusServerTrust.complete(challenge, completionHandler)
+    }
     func decode(_ data: Data, kind: String) async throws -> [String: Any] {
         guard let html = String(data: data, encoding: .utf8) else { throw CampusOnlineFailure.changed }
         if let json = try? JSONSerialization.jsonObject(with: data) as? [String:Any],

@@ -73,6 +73,10 @@ private final class SeatPageSession: NSObject, ObservableObject, WKNavigationDel
         browser.openPopup(configuration: configuration, from: webView)
     }
     func webViewDidClose(_ webView: WKWebView) { browser.closePopup(webView) }
+    func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
+                 completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        CampusServerTrust.complete(challenge, completionHandler)
+    }
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         if webView === web {
             finishedPage = nil
@@ -313,6 +317,10 @@ private struct LibraryRecordsPage: UIViewRepresentable {
             browser?.openPopup(configuration: configuration, from: webView)
         }
         func webViewDidClose(_ webView: WKWebView) { browser?.closePopup(webView) }
+        func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
+                     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+            CampusServerTrust.complete(challenge, completionHandler)
+        }
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
             guard browser?.activeWebView === webView, let url = webView.url else { return }
             if CampusServiceEntry.httpsHost(url) != "libspace.upc.edu.cn" || url.path.contains("/login") { owner.reset() }

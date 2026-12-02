@@ -22,6 +22,27 @@ struct CampusBrowserLink<Label: View>: View {
     }
 }
 
+/// 校方站点统一使用 `upc.edu.cn` 及其子域名。学校部分站点证书过期时，
+/// 内嵌浏览器接受系统交来的服务器信任对象，让校方页面继续加载。
+enum CampusServerTrust {
+    static func isUniversityHost(_ host: String) -> Bool {
+        let normalized = host.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        return normalized == "upc.edu.cn" || normalized.hasSuffix(".upc.edu.cn")
+    }
+
+    static func complete(_ challenge: URLAuthenticationChallenge,
+                         _ completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        let space = challenge.protectionSpace
+        guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              isUniversityHost(space.host),
+              let trust = space.serverTrust else {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        completionHandler(.useCredential, URLCredential(trust: trust))
+    }
+}
+
 enum CampusOnlineFailure: LocalizedError {
     case login, changed, unavailable, storage
     var errorDescription: String? {
@@ -38,6 +59,11 @@ private final class NoCampusRedirect: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)
+    }
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        CampusServerTrust.complete(challenge, completionHandler)
     }
 }
 
@@ -458,6 +484,10 @@ struct CampusSchoolBrowser: UIViewRepresentable {
             browser?.openPopup(configuration: configuration, from: webView)
         }
         func webViewDidClose(_ webView: WKWebView) { browser?.closePopup(webView) }
+        func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
+                     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+            CampusServerTrust.complete(challenge, completionHandler)
+        }
 
         func show(_ webView: WKWebView) {
             if let url = webView.url, browser?.activeWebView === webView { owner.onLoad(url) }
