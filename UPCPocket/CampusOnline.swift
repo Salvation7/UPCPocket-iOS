@@ -428,6 +428,7 @@ struct CampusSchoolBrowser: UIViewRepresentable {
     let onLoad: (URL) -> Void
     let onError: (String) -> Void
     var onFinish: ((URL) -> Void)? = nil
+    var onHTTPSFailure: ((String) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> CampusWebPopupHost {
@@ -480,6 +481,7 @@ struct CampusSchoolBrowser: UIViewRepresentable {
             let host = (ns.userInfo[NSURLErrorFailingURLErrorKey] as? URL)?.host ?? owner.entry.host ?? "学校网页"
             if ns.domain == NSURLErrorDomain && (-1204 ... -1200).contains(ns.code) {
                 owner.onError("\(host) 的 HTTPS 连接或证书校验失败。")
+                owner.onHTTPSFailure?(host)
             } else if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorTimedOut {
                 owner.onError("连接 \(host) 超时。")
             } else if ns.code != NSURLErrorCancelled && (ns.domain != "WebKitErrorDomain" || ns.code != 102) {

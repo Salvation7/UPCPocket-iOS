@@ -356,6 +356,8 @@ private struct GuzhenkouPowerView: View {
     @State private var failure: String?
     @State private var currentAddress: String?
     @State private var loadID = UUID()
+    @State private var offersSafari = false
+    @State private var showingSafari = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -375,17 +377,24 @@ private struct GuzhenkouPowerView: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 8)
             if let failure, currentAddress != nil {
-                Text(failure).font(.footnote).foregroundStyle(.secondary).padding(8)
+                failureNotice(failure).padding(8)
             }
             ZStack {
-                CampusSchoolBrowser(entry: Self.powerPage, website: website) { url in
-                    loading = false
-                    failure = nil
-                    currentAddress = CampusServiceEntry.displayAddress(url)
-                } onError: { message in
-                    loading = false
-                    failure = message
-                }
+                CampusSchoolBrowser(
+                    entry: Self.powerPage, website: website,
+                    onLoad: { url in
+                        loading = false
+                        failure = nil
+                        offersSafari = false
+                        currentAddress = CampusServiceEntry.displayAddress(url)
+                    }, onError: { message in
+                        loading = false
+                        failure = message
+                        offersSafari = false
+                    }, onHTTPSFailure: { host in
+                        offersSafari = host.lowercased() == Self.powerPage.host
+                    }
+                )
                 .id(loadID)
                 .opacity(failure == nil || currentAddress != nil ? 1 : 0)
                 if loading {
@@ -395,10 +404,22 @@ private struct GuzhenkouPowerView: View {
                         .allowsHitTesting(false)
                 }
                 if let failure, currentAddress == nil {
-                    Text(failure).font(.footnote).foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .padding(24)
+                    failureNotice(failure).padding(24)
                 }
+            }
+        }
+        .sheet(isPresented: $showingSafari) {
+            CampusBrowser(url: Self.powerPage).ignoresSafeArea()
+        }
+    }
+
+    private func failureNotice(_ message: String) -> some View {
+        VStack(spacing: 12) {
+            Text(message).font(.footnote).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            if offersSafari {
+                Button("在 App 内用 Safari 打开") { showingSafari = true }
+                    .accessibilityIdentifier("power.guzhenkou.safari")
             }
         }
     }
@@ -406,6 +427,7 @@ private struct GuzhenkouPowerView: View {
     private func reload() {
         loading = true
         failure = nil
+        offersSafari = false
         currentAddress = nil
         loadID = UUID()
     }
