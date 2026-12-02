@@ -44,7 +44,10 @@ private final class SeatPageSession: NSObject, ObservableObject, WKNavigationDel
         root.navigationDelegate = self
         root.uiDelegate = self
         root.allowsBackForwardNavigationGestures = true
-        browser.didRestorePage = { [weak self] page in self?.show(page) }
+        browser.didRestorePage = { [weak self] page in
+            self?.show(page)
+            self?.finishedPage = page.isLoading ? nil : page.url
+        }
     }
 
     func open(_ url: URL) {
@@ -53,19 +56,6 @@ private final class SeatPageSession: NSObject, ObservableObject, WKNavigationDel
         address = nil
         finishedPage = nil
         browser.root.load(URLRequest(url: url))
-    }
-
-    func verifyIdentity(branch: SeatBranch) async throws {
-        let script = """
-        if (location.origin !== 'https://office.chaoxing.com' || !location.pathname.startsWith(branchPath)) return false;
-        const info = typeof userLoginInfo === 'undefined' ? null : userLoginInfo;
-        const sno = info?.userInfo?.sno;
-        return (typeof sno === 'string' || typeof sno === 'number') && String(sno).trim().length > 0;
-        """
-        let page = web
-        let branchPath = "/front/third/apps/\(branch.rawValue)/"
-        let value = try await page.callAsyncJavaScript(script, arguments: ["branchPath": branchPath], in: nil, contentWorld: .page)
-        guard page === web, value as? Bool == true else { throw CampusSpaceError.loginRequired }
     }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
@@ -470,13 +460,13 @@ private struct NativeLibraryRoomsView: View {
             Section {
                 DatePicker("预约日期", selection: $date, in: dateRange, displayedComponents: [.date])
                 Button(didSignIn ? "重新登录学校座位系统" : "登录学校座位系统") {
+                    if didSignIn || session.finishedPage == nil { session.open(branch.indexURL) }
                     didSignIn = false
                     verifying = false
                     rooms = nil
                     error = nil
                     loading = false
                     revision = UUID()
-                    session.open(branch.indexURL)
                     login = true
                 }
                 if verifying { ProgressView("正在验证登录") }
@@ -527,7 +517,6 @@ private struct NativeLibraryRoomsView: View {
             error = nil
             defer { if id == revision { loading = false } }
             do {
-                if verifying { try await session.verifyIdentity(branch: branch) }
                 let items = try await SeatCatalog.rooms(session: session, branch: branch, date: date)
                 if !Task.isCancelled, id == revision { verifying = false; didSignIn = true; rooms = items }
             } catch {
