@@ -5,7 +5,7 @@ import Foundation
 /// 与上游 Android 版（dlam12138/UPCPocket `feature/power`）对齐的真实请求链（只读）：
 ///
 ///  1. `GET /ShiYou/Default.aspx`：必须带 `code` 查询参数，否则 302 回微信 OAuth；
-///     服务端并不校验它（`code=0`、`code=app` 都能拿到查询表单），表单里带
+///     现有查询请求可读到公开表单，表单里带
 ///     `__VIEWSTATE` / `__VIEWSTATEGENERATOR` / `__EVENTVALIDATION` 与楼号下拉。
 ///  2. `POST /ShiYou/Default.aspx`，`lou=<楼号>`、`yonghu=<房间号>`、`chaxun=查询`
 ///     ＋上面三个隐藏字段：返回同一页面。
@@ -19,13 +19,14 @@ enum NativePowerProtocol {
     static let host = "http://dfcz.upc.edu.cn"
     static let pagePath = "/ShiYou/Default.aspx"
 
-    /// 服务端不校验该参数，但缺省时会 302 到微信 OAuth；用一个固定占位值走正常页面。
+    /// 只用于现有的只读查询请求。
     static let neutralCode = "0"
 
     /// 响应字节上限。页面含 VIEWSTATE，正常在几百 KB 内；超限按格式异常处理。
     static let byteLimit = 1024 * 1024
 
-    static var pageURL: URL { URL(string: "\(host)\(pagePath)?code=\(neutralCode)")! }
+    static let officialPageURL = URL(string: "\(host)\(pagePath)")!
+    static var pageURL: URL { URL(string: "\(officialPageURL.absoluteString)?code=\(neutralCode)")! }
 
     static let rechargeMinimum = 30
     static let rechargePresets = [30, 50, 100, 200, 300, 500]

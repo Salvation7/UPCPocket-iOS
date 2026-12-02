@@ -182,6 +182,7 @@ enum PowerFixture {
 
         // 页面入口必须带 code 占位值，否则 302 回微信 OAuth
         precondition(NativePowerProtocol.pageURL.absoluteString == "http://dfcz.upc.edu.cn/ShiYou/Default.aspx?code=0")
+        precondition(NativePowerProtocol.officialPageURL.absoluteString == "http://dfcz.upc.edu.cn/ShiYou/Default.aspx")
         precondition(NativePowerProtocol.host == "http://dfcz.upc.edu.cn")
         precondition(NativePowerProtocol.formEncoded("a b") == "a+b")
         precondition(NativePowerProtocol.formEncoded("查询") == "%E6%9F%A5%E8%AF%A2")

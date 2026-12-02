@@ -84,3 +84,60 @@ await read("/rest/v2/room/layoutByDate/2/2026-11-26", {code:0,status:"success",d
 assert.equal(messages[6].root.code, 0);
 assert.equal(messages[6].items.length, 0);
 console.log("Shiguang times and authorized library records, seat maps and time search passed.");
+
+const card = "https://mb-xyk.upc.edu.cn";
+const rechargeScript = "(function () {\n" + embedded("SchoolCardView.swift", "rechargeFormScript") + "\n})()";
+class RechargeInput {
+    constructor(value = "") {
+        this.placeholder = "请输入金额";
+        this.value = value;
+        this.events = [];
+    }
+    get value() { return this.currentValue; }
+    set value(value) { this.currentValue = value; }
+    getClientRects() { return [1]; }
+    getAttribute() { return null; }
+    dispatchEvent(event) { this.events.push(event.type); }
+}
+
+let portalClicks = 0;
+const chargeLink = {
+    textContent: "卡片充值", children: [],
+    getClientRects() { return [1]; },
+    click() { portalClicks++; },
+};
+function rechargeStep(route, body, { inputs = [], links = [], automatically = true, openFromPortal = true } = {}) {
+    return vm.runInNewContext(rechargeScript, {
+        URL, Event, HTMLInputElement: RechargeInput, location: new URL(route), value: "20.00",
+        automatically, openFromPortal,
+        document: { body: { innerText: body }, querySelectorAll: selector => selector === "input" ? inputs : links },
+    });
+}
+const loginPage = "欢迎登录移动服务平台\n统一身份认证";
+const portalHome = "账户余额\n卡片充值";
+const chargeForm = "卡片充值\n充值金额\n立即充值";
+assert.equal(rechargeStep(card + "/plat/login", ""), "login");
+assert.equal(rechargeStep(card + "/plat/?name=login", loginPage), "login");
+assert.equal(rechargeStep(card + "/plat/?ticket=fixture", portalHome, { links: [chargeLink] }), "wait");
+assert.equal(rechargeStep(card + "/plat/", portalHome, { links: [chargeLink] }), "opened");
+assert.equal(rechargeStep(card + "/plat/", portalHome, { links: [chargeLink], openFromPortal: false }), "wait");
+assert.equal(rechargeStep(card + "/plat/", "立即充值", { links: [chargeLink] }), "wait");
+assert.equal(portalClicks, 1);
+
+const direct = card + "/campus-card/?name=cardRecharge";
+const field = new RechargeInput();
+assert.equal(rechargeStep(direct, ""), "wait");
+assert.equal(rechargeStep(direct, "", { inputs: [field] }), "filled");
+assert.equal(field.value, "20.00");
+assert.deepEqual(field.events, ["input", "change"]);
+assert.equal(rechargeStep(card + "/plat/#/charge", chargeForm, { inputs: [new RechargeInput()] }), "filled");
+assert.equal(rechargeStep(card + "/plat/", "确认支付", { inputs: [new RechargeInput()] }), "wait");
+assert.equal(rechargeStep("https://example.org/campus-card/?name=cardRecharge", chargeForm, { inputs: [new RechargeInput()] }), "wait");
+assert.equal(rechargeStep(direct, chargeForm, { inputs: [new RechargeInput(), new RechargeInput()] }), "wait");
+
+const edited = new RechargeInput("35");
+assert.equal(rechargeStep(direct, chargeForm, { inputs: [edited] }), "existing");
+assert.equal(edited.value, "35");
+assert.equal(rechargeStep(direct, chargeForm, { inputs: [edited], automatically: false }), "filled");
+assert.equal(edited.value, "20.00");
+console.log("Campus-card SSO detection, recharge navigation and amount prefill passed.");
