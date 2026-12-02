@@ -239,6 +239,21 @@ final class UPCPocketUITests: XCTestCase {
     }
 
     @MainActor
+    func testHomeSchoolAccountAndGradesEntry() {
+        let app = XCUIApplication()
+        app.launch()
+        guard tapNavigation(app.buttons["home-school-account"].firstMatch) else { return }
+        XCTAssertTrue(app.buttons["school-account.sign-in"].waitForExistence(timeout: 5))
+
+        app.terminate()
+        app.launch()
+        guard openServices(in: app), tapService("campus-service-grades", in: app) else { return }
+        XCTAssertTrue(app.navigationBars["成绩与学分"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["grades.sign-in"].exists)
+        XCTAssertTrue(app.buttons["打开校方成绩页"].exists)
+    }
+
+    @MainActor
     func testClassroomAndLibraryHaveInAppControls() {
         let app = XCUIApplication()
         app.launch()

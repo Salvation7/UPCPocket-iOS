@@ -178,8 +178,8 @@ struct NativeShiguangView: View {
                 }
                 Toggle("隐藏本页已结束活动", isOn: $hideEnded)
             }
-            if busy { ProgressView("正在读取石光") }
-            if let error { Text(error).foregroundStyle(.secondary) }
+            if busy || session.reconnecting { ProgressView("正在读取石光") }
+            if let error = error ?? session.reconnectMessage { Text(error).foregroundStyle(.secondary) }
             let visible = rows.filter { row in
                 tab != .all || ((kind == .all || row.practice == (kind == .practice)) &&
                     (!hideEnded || (row.endDate ?? .distantFuture) >= Date()))
@@ -199,24 +199,28 @@ struct NativeShiguangView: View {
                 }.buttonStyle(.borderless)
             }
             if session.loggedIn {
-                Button("退出石光", role: .destructive) { rows = []; active = nil; page = 1; session.end() }
-            } else { Button("登录石光") { login = true } }
-            if session.loggedIn || tab == .all { Button("刷新") { revision = UUID() } }
+                Button("退出石光", role: .destructive) { rows = []; active = nil; page = 1; session.disconnect() }
+            } else { Button("登录石光") { login = true }.disabled(session.reconnecting) }
+            Button("刷新") { session.retrySchoolLogin(); revision = UUID() }.disabled(session.reconnecting)
             Button { official = true } label: { Label("在学校平台报名或签到", systemImage: "person.crop.circle.badge.checkmark") }
         }
         .navigationTitle("石光").navigationBarTitleDisplayMode(.inline)
         .onChange(of: tab) { _,_ in page = 1; rows = []; pages = 0 }
         .task(id: selection) {
-            await session.restore(verify: Self.verify)
+            await session.reuseSchoolLogin(entry: CampusServiceEntry.shiguang, verify: Self.verify, shouldVerify: Self.isBusinessPage)
             if !Task.isCancelled { await load() }
         }
         .sheet(isPresented: $login) {
-            CampusServiceSignIn(session: session, entry: CampusServiceEntry.shiguang, verify: Self.verify)
+            CampusServiceSignIn(session: session, entry: CampusServiceEntry.shiguang, verify: Self.verify,
+                               shouldVerify: Self.isBusinessPage)
         }
         .sheet(isPresented: $official) {
             CampusSchoolPage(entry: CampusServiceEntry.shiguangList, title: "石光官方平台")
         }
         .sheet(item: $active) { item in NavigationStack { ActivityDetails(session: session, item: item) } }
+    }
+    static func isBusinessPage(_ url: URL) -> Bool {
+        url.path != "/caslogin.jsp" && url.path != "/sysmng/login!loginByUserNoForCas.action"
     }
     static func verify(_ candidate: CampusReadSession) async throws {
         let data = try await candidate.read("/reportCardMng/reportCardMngFront!jumpReportCardFirstForWeb.action")

@@ -90,7 +90,10 @@ struct SchoolCardView: View {
             }
         }
         .onChange(of: store.authenticated) { _, authenticated in
-            if !authenticated, sheet == .recharge { sheet = nil }
+            if !authenticated {
+                if sheet == .recharge { sheet = nil }
+                store.restore(section: section, month: monthly ? month : nil)
+            }
         }
         .alert("未找到微信", isPresented: $wechatMissing) {
             Button("好", role: .cancel) {}
@@ -244,6 +247,35 @@ struct SchoolCardAccountSignIn: View {
     var body: some View {
         CardPortalSheet(mode: .login, websiteData: SchoolCardStore.shared.websiteData, amount: nil,
                         onOrder: { _ in false }, onPaymentOpened: {}, onToken: onToken)
+    }
+}
+
+@MainActor
+enum SchoolCardWebSession {
+    static func token(in view: WKWebView, url: URL, website: WKWebsiteDataStore) async -> String? {
+        guard SchoolCardProtocol.isResult(url), view.url == url else { return nil }
+        if let token = SchoolCardProtocol.resultToken(url) { return token }
+
+        let script = """
+        (() => {
+            if (location.origin !== 'https://mb-xyk.upc.edu.cn' ||
+                !(location.pathname === '/plat' || location.pathname.startsWith('/plat/') ||
+                  location.pathname.startsWith('/campus-card/'))) return null;
+            return sessionStorage.getItem('synjones-auth') || localStorage.getItem('synjones-auth')
+                || sessionStorage.getItem('access_token') || localStorage.getItem('access_token');
+        })()
+        """
+        let result = try? await view.evaluateJavaScript(script, in: nil, contentWorld: .defaultClient)
+        guard view.url == url else { return nil }
+        if let value = result as? String, let token = SchoolCardProtocol.token(value) { return token }
+
+        let cookies = await website.httpCookieStore.allCookies()
+        let business = cookies.filter {
+            $0.name == "synjones-auth" && [SchoolCardProtocol.host, "." + SchoolCardProtocol.host]
+                .contains($0.domain.lowercased()) && ($0.expiresDate ?? .distantFuture) > Date()
+        }
+        guard view.url == url, business.count == 1 else { return nil }
+        return SchoolCardProtocol.token(business[0].value)
     }
 }
 
@@ -545,41 +577,13 @@ private struct CardWebView: UIViewRepresentable {
 
         func finish(_ view: WKWebView, manual: Bool) async {
             guard !ended, parent.mode == .login, browser?.activeWebView === view else { return }
-            if let url = view.url, SchoolCardProtocol.isResult(url) {
-                if let token = SchoolCardProtocol.resultToken(url) {
-                    ended = true
-                    parent.onToken(token)
-                    return
-                }
-                // The school page completes any ticket exchange. Read only the named
-                // business token at its HTTPS origin, never CAS inputs or unrelated keys.
-                let script = """
-                (() => {
-                    if (location.origin !== 'https://mb-xyk.upc.edu.cn' ||
-                        !(location.pathname === '/plat' || location.pathname.startsWith('/plat/') ||
-                          location.pathname.startsWith('/campus-card/'))) return null;
-                    return sessionStorage.getItem('synjones-auth') || localStorage.getItem('synjones-auth')
-                        || sessionStorage.getItem('access_token') || localStorage.getItem('access_token');
-                })()
-                """
-                let result = try? await view.evaluateJavaScript(script, in: nil, contentWorld: .defaultClient)
-                if !ended, browser?.activeWebView === view, view.url == url,
-                   let value = result as? String, let token = SchoolCardProtocol.token(value) {
-                    ended = true
-                    parent.onToken(token)
-                    return
-                }
-                let cookies = await parent.websiteData.httpCookieStore.allCookies()
-                let business = cookies.filter {
-                    $0.name == "synjones-auth" && [SchoolCardProtocol.host, "." + SchoolCardProtocol.host]
-                        .contains($0.domain.lowercased()) && ($0.expiresDate ?? .distantFuture) > Date()
-                }
-                if !ended, browser?.activeWebView === view, view.url == url,
-                   business.count == 1, let token = SchoolCardProtocol.token(business[0].value) {
-                    ended = true
-                    parent.onToken(token)
-                    return
-                }
+            if let url = view.url,
+               let token = await SchoolCardWebSession.token(in: view, url: url, website: parent.websiteData),
+               !ended, browser?.activeWebView === view, view.url == url,
+               parent.websiteData === CampusIdentity.website {
+                ended = true
+                parent.onToken(token)
+                return
             }
             if manual && !ended { parent.notice = "请先完成学校认证。如果网页已显示个人信息，可使用「打开校方校园卡页面」核对。" }
         }
