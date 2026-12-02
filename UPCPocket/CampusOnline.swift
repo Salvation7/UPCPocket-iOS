@@ -343,6 +343,7 @@ struct CampusSchoolPage: View {
     let entry: URL
     let title: String
     let item: String?
+    let requiresWeChatAuthorization: Bool
     @Environment(\.dismiss) private var dismiss
     @State private var isolatedWebsite: WKWebsiteDataStore?
     @State private var loadID = UUID()
@@ -350,11 +351,14 @@ struct CampusSchoolPage: View {
     @State private var address: String?
     @State private var loading = true
     @State private var copied = false
+    @State private var showWeChatLink = false
 
-    init(entry: URL, title: String, item: String? = nil, isolatesSession: Bool = false) {
+    init(entry: URL, title: String, item: String? = nil, isolatesSession: Bool = false,
+         requiresWeChatAuthorization: Bool = false) {
         self.entry = entry
         self.title = title
         self.item = item
+        self.requiresWeChatAuthorization = requiresWeChatAuthorization
         _isolatedWebsite = State(initialValue: isolatesSession ? WKWebsiteDataStore.nonPersistent() : nil)
     }
 
@@ -374,20 +378,34 @@ struct CampusSchoolPage: View {
                 }
                 if loading { ProgressView("正在打开学校网页").padding(8) }
                 if let status { Text(status).font(.footnote).padding(8) }
+                if showWeChatLink {
+                    Text("若校方页面要求在微信内授权，可分享此入口到微信后打开。")
+                        .font(.footnote).padding(.horizontal)
+                    ShareLink(item: entry) { Label("分享校方充值链接", systemImage: "square.and.arrow.up") }
+                        .padding(8)
+                }
                 if let address { Text(address).font(.caption).foregroundStyle(.secondary).padding(.vertical, 4) }
-                CampusSchoolBrowser(entry: entry, website: isolatedWebsite ?? CampusIdentity.website) { url in
+                CampusSchoolBrowser(entry: entry, website: isolatedWebsite ?? CampusIdentity.website, onLoad: { url in
                     loading = false
                     status = nil
                     address = CampusServiceEntry.displayAddress(url)
-                } onError: { message in
+                    showWeChatLink = false
+                }, onError: { message in
                     loading = false
                     status = message
-                }.id(loadID)
+                }, onWeChatRequired: requiresWeChatAuthorization ? { showWeChatLink = true } : nil)
+                .id(loadID)
             }.navigationTitle(title).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("返回") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("重试", systemImage: "arrow.clockwise") { status = nil; address = nil; loading = true; loadID = UUID() }
+                    Button("重试", systemImage: "arrow.clockwise") {
+                        status = nil
+                        address = nil
+                        showWeChatLink = false
+                        loading = true
+                        loadID = UUID()
+                    }
                 }
             }
         }
@@ -481,6 +499,7 @@ struct CampusSchoolBrowser: UIViewRepresentable {
     let onError: (String) -> Void
     var onFinish: ((URL) -> Void)? = nil
     var onHTTPSFailure: ((String) -> Void)? = nil
+    var onWeChatRequired: (() -> Void)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> CampusWebPopupHost {
@@ -525,7 +544,7 @@ struct CampusSchoolBrowser: UIViewRepresentable {
                 decisionHandler(.allow)
                 return
             }
-            if CampusWeChatBypass.isOAuth(target) {
+            if owner.onWeChatRequired == nil, CampusWeChatBypass.isOAuth(target) {
                 if let retry = neutralCodeRetryURL(webView) {
                     decisionHandler(.cancel)
                     webView.load(URLRequest(url: retry, timeoutInterval: 24))
@@ -544,7 +563,7 @@ struct CampusSchoolBrowser: UIViewRepresentable {
             if let url = webView.url, browser?.activeWebView === webView { owner.onLoad(url) }
         }
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-            if let url = webView.url, CampusWeChatBypass.isOAuth(url) {
+            if owner.onWeChatRequired == nil, let url = webView.url, CampusWeChatBypass.isOAuth(url) {
                 if retryWithoutWeChat(webView) { return }
                 owner.onError("学校网页要求微信授权，已尝试跳过但未成功。")
                 return
@@ -553,20 +572,27 @@ struct CampusSchoolBrowser: UIViewRepresentable {
             show(webView)
         }
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            if let url = webView.url, CampusWeChatBypass.isOAuth(url) {
+            if owner.onWeChatRequired == nil, let url = webView.url, CampusWeChatBypass.isOAuth(url) {
                 if retryWithoutWeChat(webView) { return }
                 owner.onError("学校网页要求微信授权，已尝试跳过但未成功。")
                 return
             }
             show(webView)
-            if let url = webView.url, browser?.activeWebView === webView { owner.onFinish?(url) }
+            guard let url = webView.url, browser?.activeWebView === webView else { return }
+            owner.onFinish?(url)
+            if CampusWeChatBypass.isOAuth(url), let required = owner.onWeChatRequired { required() }
             webView.evaluateJavaScript("document.body ? document.body.innerText.slice(0, 600) : ''") { [weak self, weak webView] value, _ in
                 guard let self, let webView else { return }
                 Task { @MainActor in
-                    guard self.browser?.activeWebView === webView,
-                          let text = value as? String,
-                          CampusWeChatBypass.isWeChatWall(text) else { return }
-                    _ = self.retryWithoutWeChat(webView)
+                    guard self.browser?.activeWebView === webView, webView.url == url,
+                          let text = value as? String else { return }
+                    let weChatWall = CampusWeChatBypass.isWeChatWall(text)
+                    if let required = self.owner.onWeChatRequired {
+                        let invalidCode = text.localizedCaseInsensitiveContains("invalid code") && text.contains("40029")
+                        if weChatWall || invalidCode { required() }
+                    } else if weChatWall {
+                        _ = self.retryWithoutWeChat(webView)
+                    }
                 }
             }
         }

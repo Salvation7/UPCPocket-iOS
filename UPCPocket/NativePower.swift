@@ -16,7 +16,6 @@ private struct PowerInput: Codable {
     var isEmpty: Bool { building.isEmpty && room.isEmpty }
 }
 
-private let tangdaowanPowerPage = URL(string: "http://dfcz.upc.edu.cn/ShiYou/Default.aspx?code=0")!
 
 struct NativePowerView: View {
     @AppStorage("pocket.preferredCampus") private var preferred = "唐岛湾"
@@ -129,7 +128,7 @@ struct NativePowerView: View {
                     Text(queryMessage).font(.footnote).foregroundStyle(.secondary)
                 }
                 if showSchoolLink {
-                    ShareLink(item: tangdaowanPowerPage) {
+                    ShareLink(item: NativePowerProtocol.officialPageURL) {
                         Label("分享学校电费查询链接", systemImage: "square.and.arrow.up")
                     }
                     .font(.footnote)
@@ -324,7 +323,8 @@ private struct PowerRechargePreviewView: View {
         .navigationTitle("电费充值核对")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showOfficialRecharge) {
-            CampusSchoolPage(entry: tangdaowanPowerPage, title: "校方电费充值")
+            CampusSchoolPage(entry: NativePowerProtocol.officialPageURL, title: "校方电费充值",
+                             requiresWeChatAuthorization: true)
         }
         .task(id: verificationAttempt) {
             guard verificationAttempt > 0 else { return }

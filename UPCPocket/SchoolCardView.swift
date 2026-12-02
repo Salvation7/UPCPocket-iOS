@@ -394,7 +394,10 @@ private struct CardWebView: UIViewRepresentable {
         view.allowsBackForwardNavigationGestures = true
         let browser = CampusWebPopupHost(root: view)
         context.coordinator.browser = browser
-        browser.didRestorePage = { [weak coordinator = context.coordinator] page in coordinator?.show(page) }
+        browser.didRestorePage = { [weak coordinator = context.coordinator] page in
+            coordinator?.show(page)
+            coordinator?.continueCheckout(page)
+        }
         view.load(URLRequest(url: mode == .recharge ? SchoolCardProtocol.rechargePage : SchoolCardProtocol.entry, timeoutInterval: 30))
         return browser
     }
@@ -404,6 +407,7 @@ private struct CardWebView: UIViewRepresentable {
         coordinator.parent = self
         if coordinator.openedCheckout != openCheckout {
             coordinator.openedCheckout = openCheckout
+            coordinator.resetCheckoutNavigation()
             browser.dismissPopups()
             browser.root.load(URLRequest(url: SchoolCardProtocol.rechargePage))
         }
@@ -420,6 +424,7 @@ private struct CardWebView: UIViewRepresentable {
 
     static func dismantleUIView(_ browser: CampusWebPopupHost, coordinator: Coordinator) {
         coordinator.ended = true
+        coordinator.resetCheckoutNavigation()
         browser.dismantle()
     }
 
@@ -431,42 +436,111 @@ private struct CardWebView: UIViewRepresentable {
         var openedCheckout = 0
         var ended = false
         private var cashierOrder: (entry: URL, order: URL)?
+        private var checkoutTask: Task<Void, Never>?
+        private var startedCheckoutLogin = false
+        private var openedPortalRecharge = false
         private var autoFilledAmount = false
         init(parent: CardWebView) { self.parent = parent }
 
-        func fillAmount(_ view: WKWebView, automatically: Bool = false) async {
-            guard !ended, parent.mode == .recharge, let amount = parent.amount,
-                  !automatically || !autoFilledAmount else { return }
+        func resetCheckoutNavigation() {
+            checkoutTask?.cancel()
+            startedCheckoutLogin = false
+            openedPortalRecharge = false
+            autoFilledAmount = false
+        }
+
+        func continueCheckout(_ view: WKWebView) {
+            guard parent.mode == .recharge, !ended, !autoFilledAmount,
+                  browser?.activeWebView === view,
+                  view.url.map(SchoolCardProtocol.isResult) == true else { return }
+            checkoutTask?.cancel()
+            checkoutTask = Task { @MainActor [weak self, weak view] in
+                // The mobile portal can mount and switch views without a new document load.
+                for _ in 0..<40 {
+                    guard !Task.isCancelled, let self, let view, !self.ended,
+                          self.browser?.activeWebView === view,
+                          view.url.map(SchoolCardProtocol.isResult) == true else { return }
+                    if await self.advanceCheckout(view, automatically: true) { return }
+                    try? await Task.sleep(for: .milliseconds(250))
+                }
+            }
+        }
+
+        func fillAmount(_ view: WKWebView) async {
+            _ = await advanceCheckout(view, automatically: false)
+        }
+
+        private func advanceCheckout(_ view: WKWebView, automatically: Bool) async -> Bool {
+            guard !Task.isCancelled, !ended, browser?.activeWebView === view,
+                  parent.mode == .recharge, let amount = parent.amount,
+                  let url = view.url, SchoolCardProtocol.isResult(url) else { return true }
             // The school page owns confirmation and order creation.
-            let script = """
+            let rechargeFormScript = #"""
             const page = new URL(location.href);
+            const paths = ['/plat', '/campus-card'];
+            if (page.origin !== 'https://mb-xyk.upc.edu.cn' || page.searchParams.has('ticket') ||
+                !paths.some(path => page.pathname === path || page.pathname.startsWith(path + '/'))) return 'wait';
+
+            const visible = element => element.getClientRects().length > 0;
+            const text = element => (element.innerText || element.textContent || '').trim();
+            const body = document.body?.innerText || '';
+            if (page.pathname === '/plat/login' ||
+                (body.includes('欢迎登录移动服务平台') && body.includes('统一身份认证'))) return 'login';
+
             const names = page.searchParams.getAll('name');
-            if (page.origin !== 'https://mb-xyk.upc.edu.cn' ||
-                !(page.pathname === '/campus-card/cardRecharge' ||
-                  (['/campus-card', '/campus-card/', '/campus-card/index.html'].includes(page.pathname) &&
-                   names.length === 1 && names[0] === 'cardRecharge'))) return false;
+            const rechargeRoute = page.pathname === '/campus-card/cardRecharge' ||
+                (['/campus-card', '/campus-card/', '/campus-card/index.html'].includes(page.pathname) &&
+                 names.length === 1 && names[0] === 'cardRecharge');
+            const rechargeForm = rechargeRoute || (body.includes('卡片充值') &&
+                body.includes('充值金额') && body.includes('立即充值'));
             const fields = Array.from(document.querySelectorAll('input')).filter(e =>
-                !e.disabled && !e.readOnly && e.getClientRects().length > 0 &&
+                !e.disabled && !e.readOnly && visible(e) &&
                 (e.type === 'number' || e.inputMode === 'decimal' || (e.placeholder || '').includes('金额')));
-            if (fields.length !== 1) return false;
+            if (!rechargeForm || fields.length !== 1) {
+                if (openFromPortal && body.includes('账户余额') && body.includes('卡片充值')) {
+                    const links = Array.from(document.querySelectorAll('a, button, [role="button"], div, span, p'))
+                        .filter(e => e.children.length === 0 && visible(e) && text(e) === '卡片充值');
+                    if (links.length === 1) {
+                        links[0].click();
+                        return 'opened';
+                    }
+                }
+                return 'wait';
+            }
             const field = fields[0];
-            if (automatically && (field.value.trim() ||
-                !/金额|amount|money/i.test([field.placeholder,field.id,field.name,field.getAttribute('aria-label')].join(' ')))) return false;
-            field.value = value;
+            if (automatically && !/金额|amount|money/i.test(
+                [field.placeholder, field.id, field.name, field.getAttribute('aria-label')].join(' '))) return 'wait';
+            if (automatically && field.value.trim()) return 'existing';
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, value);
             field.dispatchEvent(new Event('input', {bubbles:true}));
             field.dispatchEvent(new Event('change', {bubbles:true}));
-            return true;
-            """
+            return 'filled';
+            """#
             let value = String(SchoolCardProtocol.money(amount).dropFirst())
-            let result = try? await view.callAsyncJavaScript(script, arguments: ["value": value, "automatically": automatically],
-                                                           in: nil, contentWorld: .defaultClient)
-            guard !ended, browser?.activeWebView === view else { return }
-            if result as? Bool == true {
+            let result = try? await view.callAsyncJavaScript(rechargeFormScript, arguments: [
+                "value": value, "automatically": automatically, "openFromPortal": automatically && !openedPortalRecharge
+            ], in: nil, contentWorld: .defaultClient)
+            guard !Task.isCancelled, !ended, browser?.activeWebView === view else { return true }
+            switch (result as? String) ?? "" {
+            case "login" where automatically:
+                guard !startedCheckoutLogin, view.url == url else { return true }
+                startedCheckoutLogin = true
+                parent.loading = true
+                view.load(URLRequest(url: SchoolCardProtocol.entry, timeoutInterval: 30))
+                return true
+            case "opened":
+                openedPortalRecharge = true
+            case "filled":
                 autoFilledAmount = true
                 parent.notice = "金额已填入，请在校方页面核对。"
-            } else if !automatically {
-                parent.notice = "请在校方充值页面手动选择或输入已选金额。"
+                return true
+            case "existing":
+                autoFilledAmount = true
+                return true
+            default:
+                if !automatically { parent.notice = "请在校方充值页面手动选择或输入已选金额。" }
             }
+            return false
         }
 
         func finish(_ view: WKWebView, manual: Bool) async {
@@ -594,13 +668,12 @@ private struct CardWebView: UIViewRepresentable {
         func webView(_ view: WKWebView, didCommit navigation: WKNavigation!) { show(view) }
 
         func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
+            if parent.mode == .recharge {
+                continueCheckout(view)
+                return
+            }
             Task { @MainActor in
-                guard browser?.activeWebView === view else { return }
-                if parent.mode == .recharge {
-                    await fillAmount(view, automatically: true)
-                } else {
-                    await finish(view, manual: false)
-                }
+                await finish(view, manual: false)
             }
         }
 
