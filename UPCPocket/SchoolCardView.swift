@@ -25,7 +25,6 @@ struct SchoolCardView: View {
     @State private var search = ""
     @State private var amount = ""
     @State private var checkoutAmount: Int64?
-    @State private var confirmCheckout = false
     @State private var confirmClear = false
     @State private var wechatMissing = false
     @State private var leftForPayment = false
@@ -93,20 +92,6 @@ struct SchoolCardView: View {
         .onChange(of: store.authenticated) { _, authenticated in
             if !authenticated, sheet == .recharge { sheet = nil }
         }
-        .alert("充值到本人校园卡？", isPresented: $confirmCheckout) {
-            Button("取消", role: .cancel) {}
-            Button("前往学校收银台") {
-                guard let url = URL(string: "weixin://"), UIApplication.shared.canOpenURL(url) else {
-                    wechatMissing = true
-                    return
-                }
-                store.checkout(amount: amount) { valid in checkoutAmount = valid; sheet = .recharge }
-            }
-        } message: {
-            if let cents = store.rechargeRules?.amount(amount) {
-                Text("已选 " + SchoolCardProtocol.money(cents) + "。在学校收银台核对收款卡号和实际金额后提交。")
-            }
-        }
         .alert("未找到微信", isPresented: $wechatMissing) {
             Button("好", role: .cancel) {}
         } message: { Text("请在此设备安装微信后再发起充值。") }
@@ -114,6 +99,17 @@ struct SchoolCardView: View {
             Button("取消", role: .cancel) {}
             Button("已核对，清除本机标记", role: .destructive) { store.clearAfterChecking() }
         } message: { Text("请先核对校方订单和微信账单，确认上一笔的结果后再发起充值。") }
+    }
+
+    private func openCheckout() {
+        guard let url = URL(string: "weixin://"), UIApplication.shared.canOpenURL(url) else {
+            wechatMissing = true
+            return
+        }
+        store.checkout(amount: amount) { valid in
+            checkoutAmount = valid
+            sheet = .recharge
+        }
     }
 
     @ViewBuilder private var balanceSection: some View {
@@ -164,9 +160,7 @@ struct SchoolCardView: View {
                     TextField(rules.integerOnly ? "输入整数金额（元）" : "输入金额（元）", text: $amount)
                         .keyboardType(rules.integerOnly ? .numberPad : .decimalPad)
                 }
-                Button {
-                    confirmCheckout = true
-                } label: {
+                Button(action: openCheckout) {
                     let label = rules.amount(amount).map(SchoolCardProtocol.money) ?? ""
                     Label {
                         Text(label.isEmpty ? "前往校方确认充值" : "前往校方确认充值 " + label)
@@ -270,6 +264,7 @@ private struct CardPortalSheet: View {
     @State private var notice: String?
     @State private var payment: (url: URL, schoolOrder: URL)?
     @State private var openingPayment = false
+    @State private var attemptedAutomaticPayment = false
     @State private var fillAttempt = 0
     @State private var openCheckout = 0
 
@@ -308,7 +303,7 @@ private struct CardPortalSheet: View {
                 } else {
                     CardWebView(mode: mode, websiteData: websiteData, amount: amount, fillAttempt: fillAttempt, openCheckout: openCheckout,
                                 onOrder: onOrder, readAttempt: readAttempt, host: $host, loading: $loading,
-                                error: $error, diagnostic: $diagnostic, notice: $notice, onToken: onToken, onPayment: { payment = $0 })
+                                error: $error, diagnostic: $diagnostic, notice: $notice, onToken: onToken, onPayment: receivePayment)
                     .overlay { if loading { ProgressView().padding().background(.regularMaterial, in: Capsule()).allowsHitTesting(false) } }
                 }
                 if mode == .recharge, let amount {
@@ -345,6 +340,13 @@ private struct CardPortalSheet: View {
                 }
             }
         }
+    }
+
+    private func receivePayment(_ handoff: (url: URL, schoolOrder: URL)?) {
+        payment = handoff
+        guard mode == .recharge, handoff != nil, !attemptedAutomaticPayment else { return }
+        attemptedAutomaticPayment = true
+        openPayment()
     }
 
     private func openPayment() {
@@ -429,12 +431,13 @@ private struct CardWebView: UIViewRepresentable {
         var openedCheckout = 0
         var ended = false
         private var cashierOrder: (entry: URL, order: URL)?
+        private var autoFilledAmount = false
         init(parent: CardWebView) { self.parent = parent }
 
-        func fillAmount(_ view: WKWebView) async {
-            guard !ended, parent.mode == .recharge, let amount = parent.amount else { return }
-            // Only edit an unambiguous visible amount field, after an explicit tap.
-            // The school page owns its confirmation, order creation and payment.
+        func fillAmount(_ view: WKWebView, automatically: Bool = false) async {
+            guard !ended, parent.mode == .recharge, let amount = parent.amount,
+                  !automatically || !autoFilledAmount else { return }
+            // The school page owns confirmation and order creation.
             let script = """
             const page = new URL(location.href);
             const names = page.searchParams.getAll('name');
@@ -446,15 +449,23 @@ private struct CardWebView: UIViewRepresentable {
                 !e.disabled && !e.readOnly && e.getClientRects().length > 0 &&
                 (e.type === 'number' || e.inputMode === 'decimal' || (e.placeholder || '').includes('金额')));
             if (fields.length !== 1) return false;
-            fields[0].value = value;
-            fields[0].dispatchEvent(new Event('input', {bubbles:true}));
-            fields[0].dispatchEvent(new Event('change', {bubbles:true}));
+            const field = fields[0];
+            if (automatically && (field.value.trim() ||
+                !/金额|amount|money/i.test([field.placeholder,field.id,field.name,field.getAttribute('aria-label')].join(' ')))) return false;
+            field.value = value;
+            field.dispatchEvent(new Event('input', {bubbles:true}));
+            field.dispatchEvent(new Event('change', {bubbles:true}));
             return true;
             """
             let value = String(SchoolCardProtocol.money(amount).dropFirst())
-            let result = try? await view.callAsyncJavaScript(script, arguments: ["value": value], in: nil, contentWorld: .defaultClient)
-            if !ended {
-                parent.notice = result as? Bool == true ? "金额已填入，请核对后在校方页面确认。" : "请在校方充值页面手动选择或输入已选金额。"
+            let result = try? await view.callAsyncJavaScript(script, arguments: ["value": value, "automatically": automatically],
+                                                           in: nil, contentWorld: .defaultClient)
+            guard !ended, browser?.activeWebView === view else { return }
+            if result as? Bool == true {
+                autoFilledAmount = true
+                parent.notice = "金额已填入，请在校方页面核对。"
+            } else if !automatically {
+                parent.notice = "请在校方充值页面手动选择或输入已选金额。"
             }
         }
 
@@ -530,8 +541,10 @@ private struct CardWebView: UIViewRepresentable {
             }
             let main = action.targetFrame?.isMainFrame == true
             let topLevel = main || action.targetFrame == nil
-            let sourceHost = requestURL(from: action.sourceFrame, getter: #selector(getter: WKFrameInfo.request))
-                .flatMap(SchoolCardProtocol.secureHost)
+            let origin = action.sourceFrame.securityOrigin
+            let sourceRequest = requestURL(from: action.sourceFrame, getter: #selector(getter: WKFrameInfo.request))
+            let sourceHost = origin.protocol == "https" && (origin.port == 0 || origin.port == 443)
+                ? origin.host.lowercased() : sourceRequest.flatMap(SchoolCardProtocol.secureHost)
             let fromCashier = sourceHost == SchoolCardProtocol.cashierHost
             if url.scheme?.lowercased() == "weixin" {
                 decisionHandler(.cancel)
@@ -581,7 +594,14 @@ private struct CardWebView: UIViewRepresentable {
         func webView(_ view: WKWebView, didCommit navigation: WKNavigation!) { show(view) }
 
         func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
-            Task { @MainActor in await finish(view, manual: false) }
+            Task { @MainActor in
+                guard browser?.activeWebView === view else { return }
+                if parent.mode == .recharge {
+                    await fillAmount(view, automatically: true)
+                } else {
+                    await finish(view, manual: false)
+                }
+            }
         }
 
         func webView(_ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

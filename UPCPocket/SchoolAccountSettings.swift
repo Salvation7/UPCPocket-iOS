@@ -55,7 +55,9 @@ struct SchoolAccountSettings: View {
         List {
             Section {
                 if timetable.authenticated {
-                    Label("学校账号已登录", systemImage: "checkmark.circle")
+                    Label("课表账号已登录", systemImage: "checkmark.circle")
+                    Button("刷新学校统一认证") { timetable.beginLogin() }
+                        .disabled(clearing)
                     if Connection.allCases.contains(where: { !isConnected($0) }) {
                         Button("关联其他校园服务", action: linkRemainingServices)
                             .disabled(clearing)
@@ -71,7 +73,7 @@ struct SchoolAccountSettings: View {
                 Button("打开数字石大") { portal = true }
                     .disabled(clearing)
             } footer: {
-                Text("在学校页面完成统一认证后，App 会尝试用这次会话关联校园服务。")
+                Text("电费和预约页面再次要求学校密码时，可在这里刷新统一认证。")
             }
             Section("校园服务") {
                 ForEach(Connection.allCases) { service in

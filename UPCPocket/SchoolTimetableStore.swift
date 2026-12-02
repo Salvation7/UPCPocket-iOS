@@ -212,13 +212,21 @@ final class SchoolTimetableStore: ObservableObject {
     }
 
     func beginLogin() {
-        logout()
+        guard loginID == nil else { return }
+        job?.cancel()
+        generation = UUID()
+        busy = false
+        message = nil
         loginID = UUID()
     }
 
     func cancelLogin(_ id: UUID) {
         guard loginID == id else { return }
-        logout()
+        job?.cancel()
+        generation = UUID()
+        loginID = nil
+        busy = false
+        message = nil
     }
 
     func verify(_ cookies: [HTTPCookie], login id: UUID) {
@@ -241,10 +249,12 @@ final class SchoolTimetableStore: ObservableObject {
                 try? TimetableVault.remove(id)
                 throw TimetableFailure.storage
             }
+            let previous = UserDefaults.standard.string(forKey: TimetableVault.activeKey).flatMap(UUID.init(uuidString:))
             UserDefaults.standard.set(id.uuidString, forKey: TimetableVault.activeKey)
             self.session = updated
             self.apply(saved, keepSelection: false)
             self.loginID = nil
+            if let previous, previous != id { try? TimetableVault.remove(previous) }
             try await self.loadSelected()
         }
     }
@@ -320,7 +330,7 @@ final class SchoolTimetableStore: ObservableObject {
             do { try await action() }
             catch {
                 guard generation == token, !Task.isCancelled else { return }
-                if case TimetableFailure.authentication = error, self.session != nil { logout() }
+                if case TimetableFailure.authentication = error, self.session != nil, self.loginID == nil { logout() }
                 if let failure = error as? TimetableFailure { message = failure.localizedDescription }
                 else { message = "未能连接学校课表，请检查校园网络后重试。" }
             }
