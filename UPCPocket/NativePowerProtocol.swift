@@ -13,7 +13,7 @@ import Foundation
 ///     `<table id="yongdianGrid">…当前剩余电量:</span></td><td>17.34度</td>…`；
 ///     命中多个房间时改为 `yonghuGridView` 候选表（系统编号／楼号／房间号）＋“选择”按钮。
 ///
-/// 这里只解析**电量（度）**与候选房间，不碰“充值”“缴费记录”，也不复用任何写操作。
+/// 网络请求只读取电量（度）与候选房间。充值预览使用本地规则，不执行写操作。
 /// 学校页面自己的字段叫“当前剩余电量”，所以界面必须写“剩余电量”，不能改写成金额余额。
 enum NativePowerProtocol {
     static let host = "http://dfcz.upc.edu.cn"
@@ -26,6 +26,21 @@ enum NativePowerProtocol {
     static let byteLimit = 1024 * 1024
 
     static var pageURL: URL { URL(string: "\(host)\(pagePath)?code=\(neutralCode)")! }
+
+    static let rechargeMinimum = 30
+    static let rechargePresets = [30, 50, 100, 200, 300, 500]
+    static let rechargeUnitPrice = Decimal(55) / Decimal(100)
+
+    struct RechargeEstimate {
+        let yuan: Int
+        let estimatedKwh: Decimal
+    }
+
+    struct RechargeTarget: Equatable {
+        let building: String
+        let room: String
+        let systemNo: String
+    }
 
     struct Form {
         let viewState: String
@@ -48,6 +63,9 @@ enum NativePowerProtocol {
 
         /// 学校页面原始的电量文本（如 `17.34`、`0.00`），用于界面显示与缓存。
         let kwhText: String
+
+        // The grid-only result can omit the building or echo the caller's room.
+        fileprivate var rechargeEvidence: RechargeTarget? = nil
     }
 
     enum Outcome {
@@ -55,6 +73,40 @@ enum NativePowerProtocol {
 
         /// 同一房间号命中多个系统编号，需要用户选一个；不是错误。
         case ambiguous([Candidate])
+    }
+
+    static func rechargeEstimate(_ amount: String) -> RechargeEstimate? {
+        let input = amount.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard asciiDigits(input), let yuan = Int(input), yuan >= rechargeMinimum else { return nil }
+        var kwh = Decimal(yuan) / rechargeUnitPrice
+        var rounded = Decimal()
+        NSDecimalRound(&rounded, &kwh, 2, .plain)
+        return RechargeEstimate(yuan: yuan, estimatedKwh: rounded)
+    }
+
+    static func rechargeTarget(_ outcome: Outcome, requestedBuilding: String, requestedRoom: String) -> RechargeTarget? {
+        let building = requestedBuilding.trimmingCharacters(in: .whitespacesAndNewlines)
+        let room = requestedRoom.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch outcome {
+        case .success(let reading):
+            guard let target = reading.rechargeEvidence, target.building == building,
+                  target.room == room || target.systemNo == room else { return nil }
+            return target
+        case .ambiguous(let candidates):
+            return uniqueRechargeTarget(in: candidates, building: building, room: room)
+        }
+    }
+
+    private static func uniqueRechargeTarget(in candidates: [Candidate], building: String, room: String) -> RechargeTarget? {
+        guard !building.isEmpty, !room.isEmpty else { return nil }
+        let exact = candidates.filter { $0.building == building && ($0.room == room || $0.systemNo == room) }
+        guard exact.count == 1, let hit = exact.first, !hit.room.isEmpty, asciiDigits(hit.systemNo),
+              candidates.filter({ $0.systemNo == hit.systemNo }).count == 1 else { return nil }
+        return RechargeTarget(building: hit.building, room: hit.room, systemNo: hit.systemNo)
+    }
+
+    private static func asciiDigits(_ value: String) -> Bool {
+        !value.isEmpty && value.utf8.allSatisfy { (48...57).contains($0) }
     }
 
     static func parseForm(_ html: String) throws -> Form {
@@ -101,14 +153,14 @@ enum NativePowerProtocol {
                 || plotted!.room.trimmingCharacters(in: .whitespacesAndNewlines) == requested
             if exact.count == 1, consistent {
                 let hit = exact[0]
-                guard let kwh = plotted?.kwh, let kwhText = plotted?.kwhText else {
-                    throw PowerPageError.roomNotFound
+                guard let plotted else { throw PowerPageError.roomNotFound }
+                var reading = Reading(building: hit.building, room: hit.room, systemNo: hit.systemNo,
+                                      kwh: plotted.kwh, kwhText: plotted.kwhText)
+                if plotted.systemNo.isEmpty || plotted.systemNo == hit.systemNo {
+                    let evidence = uniqueRechargeTarget(in: candidates, building: hit.building, room: requested)
+                    if evidence?.systemNo == hit.systemNo { reading.rechargeEvidence = evidence }
                 }
-                return .success(Reading(building: hit.building,
-                                        room: hit.room,
-                                        systemNo: hit.systemNo,
-                                        kwh: kwh,
-                                        kwhText: kwhText))
+                return .success(reading)
             }
             // 模糊命中（输入 101、学校给出 1101）必须交给用户确认。
             return .ambiguous(candidates)

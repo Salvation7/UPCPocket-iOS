@@ -24,15 +24,10 @@ enum SchoolTimetableEndpoint {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               parts.scheme?.lowercased() == "https", parts.user == nil, parts.password == nil,
               parts.port == nil || parts.port == 443,
-              parts.path == parts.percentEncodedPath, !parts.path.contains(".."),
+              !parts.path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }),
               !parts.path.contains("\\") else { return false }
-        switch parts.host?.lowercased() {
-        case "cas.upc.edu.cn": return parts.path.hasPrefix("/cas/")
-        case "app.upc.edu.cn":
-            return parts.path == "/a_upc/api/cas/login" || parts.path.hasPrefix("/site/weekschedule/")
-                || parts.path.hasPrefix("/timetable/wap/default/")
-        default: return false
-        }
+        let host = parts.host?.lowercased()
+        return host == "cas.upc.edu.cn" || host == "app.upc.edu.cn"
     }
 }
 

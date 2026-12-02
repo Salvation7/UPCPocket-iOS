@@ -111,6 +111,12 @@ struct NativePowerView: View {
                 }
             }
             .disabled(store.working || building.isEmpty || trimmedRoom.isEmpty)
+            NavigationLink {
+                PowerRechargePreviewView(building: building, room: trimmedRoom, store: store)
+            } label: {
+                Label("电费充值核对", systemImage: "bolt.circle")
+            }
+            .accessibilityIdentifier("power.recharge.preview")
         } header: {
             Text("唐岛湾")
         } footer: {
@@ -213,10 +219,10 @@ struct NativePowerView: View {
                 // 查询期间用户改过输入时，丢弃过期结果。
                 guard building == selected, trimmedRoom == target else { return }
                 switch outcome {
-                case .success(let amount, let hitRoom):
-                    let value = ElectricityReading(room: hitRoom,
+                case .success(let reading):
+                    let value = ElectricityReading(room: reading.room.isEmpty ? target : reading.room,
                                                    building: selected,
-                                                   amount: amount,
+                                                   amount: reading.kwhText + "度",
                                                    date: Date())
                     if let data = try? JSONEncoder().encode(value) {
                         stored = data
@@ -240,6 +246,98 @@ struct NativePowerView: View {
         store.message = nil
         store.candidates = []
         PocketWidgetBridge.publishPower(amount: nil)
+    }
+}
+
+private struct PowerRechargePreviewView: View {
+    let building: String
+    let room: String
+    @ObservedObject var store: PowerStore
+    @State private var amount = ""
+    @State private var verifiedTarget: NativePowerProtocol.RechargeTarget?
+    @State private var verificationMessage: String?
+    @State private var verificationAttempt = 0
+
+    var body: some View {
+        List {
+            Section("宿舍") {
+                if building.isEmpty || room.isEmpty {
+                    Text("在宿舍电费页选择楼号并填写房间号后，可核对电表。")
+                        .foregroundStyle(.secondary)
+                } else {
+                    LabeledContent("楼号", value: building)
+                    LabeledContent("房间号或系统编号", value: room)
+                    if let verifiedTarget {
+                        LabeledContent("校方房间号", value: verifiedTarget.room)
+                        LabeledContent("校方系统编号", value: verifiedTarget.systemNo)
+                    }
+                    Button("核对宿舍和电表") { verificationAttempt += 1 }
+                        .disabled(store.working)
+                    if store.working {
+                        ProgressView("正在读取校方电表信息")
+                    }
+                    if let verificationMessage {
+                        Text(verificationMessage).font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            Section {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 76))], spacing: 8) {
+                    ForEach(NativePowerProtocol.rechargePresets, id: \.self) { yuan in
+                        Button {
+                            amount = String(yuan)
+                        } label: {
+                            Text("\(yuan) 元").frame(maxWidth: .infinity, minHeight: 36)
+                        }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("power.recharge.amount.\(yuan)")
+                        .accessibilityAddTraits(amount == String(yuan) ? .isSelected : [])
+                    }
+                }
+                TextField("输入金额（整数元）", text: $amount)
+                    .keyboardType(.numberPad)
+                    .accessibilityIdentifier("power.recharge.amount")
+                if let estimate = NativePowerProtocol.rechargeEstimate(amount) {
+                    let kwh = estimate.estimatedKwh.formatted(.number.precision(.fractionLength(2)))
+                    Text("预计 \(kwh) 度")
+                        .accessibilityIdentifier("power.recharge.estimate")
+                }
+            } header: {
+                Text("充值金额")
+            } footer: {
+                let unitPrice = NativePowerProtocol.rechargeUnitPrice.formatted(.number.precision(.fractionLength(2)))
+                Text("按校方页面标价 \(unitPrice) 元/度估算。最低 \(NativePowerProtocol.rechargeMinimum) 元，金额须为整数元。")
+            }
+            Section {
+                Text("当前校方收银台仅显示微信支付，App 内暂不可付款。")
+                    .foregroundStyle(.secondary)
+            } header: {
+                Text("付款")
+            } footer: {
+                Text("校方页面公布的售电时段为 06:00–22:30。")
+            }
+        }
+        .navigationTitle("电费充值核对")
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: verificationAttempt) {
+            guard verificationAttempt > 0 else { return }
+            await verify()
+        }
+    }
+
+    private func verify() async {
+        verifiedTarget = nil
+        verificationMessage = nil
+        do {
+            let outcome = try await store.query(building: building, room: room)
+            try Task.checkCancellation()
+            verifiedTarget = NativePowerProtocol.rechargeTarget(outcome, requestedBuilding: building, requestedRoom: room)
+            if verifiedTarget == nil {
+                verificationMessage = "学校响应未能唯一确认该房间的电表，请返回核对楼号和房间号。"
+            }
+        } catch {
+            if !Task.isCancelled { verificationMessage = error.localizedDescription }
+        }
     }
 }
 
@@ -340,11 +438,6 @@ private enum PowerQueryError: LocalizedError {
     }
 }
 
-private enum PowerQueryOutcome {
-    case success(amount: String, room: String)
-    case ambiguous([NativePowerProtocol.Candidate])
-}
-
 private final class PowerRedirectBlocker: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
@@ -388,7 +481,7 @@ private final class PowerStore: ObservableObject {
 
     /// 只发两次请求：取页面表单，再提交查询表单。没有充值、缴费记录或批量遍历。
     /// 一次查询结束就丢弃页面附带的会话状态，不后台保活。
-    func query(building: String, room: String) async throws -> PowerQueryOutcome {
+    func query(building: String, room: String) async throws -> NativePowerProtocol.Outcome {
         guard !working else { throw PowerQueryError.unavailable }
         working = true
         defer { working = false }
@@ -406,14 +499,7 @@ private final class PowerStore: ObservableObject {
         post.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")
         post.httpBody = Data(NativePowerProtocol.formBody(form, building: building, room: target).utf8)
         let html = try await fetch(post, step: .submit)
-        let outcome = try NativePowerProtocol.parseResult(html, requestedRoom: target)
-        switch outcome {
-        case .success(let reading):
-            return .success(amount: reading.kwhText + "度",
-                            room: reading.room.isEmpty ? target : reading.room)
-        case .ambiguous(let list):
-            return .ambiguous(list)
-        }
+        return try NativePowerProtocol.parseResult(html, requestedRoom: target)
     }
 
     private enum Step { case page, submit }
