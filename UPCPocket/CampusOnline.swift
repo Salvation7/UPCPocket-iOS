@@ -43,6 +43,32 @@ enum CampusServerTrust {
     }
 }
 
+/// 校方部分网页会 302 到微信 OAuth。唐岛湾电费实测表明这些页面只检查
+/// `code` 是否存在、不校验其值，用占位值即可回到正常页面。
+enum CampusWeChatBypass {
+    static let neutralCodes = ["0", "app"]
+
+    static func isOAuth(_ url: URL) -> Bool {
+        url.host?.lowercased() == "open.weixin.qq.com"
+    }
+
+    static func isWeChatWall(_ text: String) -> Bool {
+        let compact = text.replacingOccurrences(of: " ", with: "")
+        return compact.contains("请在微信客户端打开") || compact.contains("请在微信中打开")
+    }
+
+    static func retryURL(for url: URL, code: String) -> URL? {
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let host = parts.host?.lowercased(),
+              CampusServerTrust.isUniversityHost(host) else { return nil }
+        var items = parts.queryItems ?? []
+        items.removeAll { $0.name.lowercased() == "code" }
+        items.append(URLQueryItem(name: "code", value: code))
+        parts.queryItems = items
+        return parts.url
+    }
+}
+
 enum CampusOnlineFailure: LocalizedError {
     case login, changed, unavailable, storage
     var errorDescription: String? {
@@ -478,6 +504,8 @@ struct CampusSchoolBrowser: UIViewRepresentable {
     @MainActor final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         var owner: CampusSchoolBrowser
         weak var browser: CampusWebPopupHost?
+        private var lastSchoolURL: [ObjectIdentifier: URL] = [:]
+        private var neutralCodeAttempts = Set<String>()
         init(_ owner: CampusSchoolBrowser) { self.owner = owner }
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                      for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
@@ -488,14 +516,59 @@ struct CampusSchoolBrowser: UIViewRepresentable {
                      completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
             CampusServerTrust.complete(challenge, completionHandler)
         }
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            rememberSchoolURL(webView)
+        }
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            guard let target = action.request.url else {
+                decisionHandler(.allow)
+                return
+            }
+            if CampusWeChatBypass.isOAuth(target) {
+                if let retry = neutralCodeRetryURL(webView) {
+                    decisionHandler(.cancel)
+                    webView.load(URLRequest(url: retry, timeoutInterval: 24))
+                    return
+                }
+                decisionHandler(.allow)
+                return
+            }
+            if let host = target.host, CampusServerTrust.isUniversityHost(host) {
+                lastSchoolURL[ObjectIdentifier(webView)] = target
+            }
+            decisionHandler(.allow)
+        }
 
         func show(_ webView: WKWebView) {
             if let url = webView.url, browser?.activeWebView === webView { owner.onLoad(url) }
         }
-        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { show(webView) }
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            if let url = webView.url, CampusWeChatBypass.isOAuth(url) {
+                if retryWithoutWeChat(webView) { return }
+                owner.onError("学校网页要求微信授权，已尝试跳过但未成功。")
+                return
+            }
+            rememberSchoolURL(webView)
+            show(webView)
+        }
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            if let url = webView.url, CampusWeChatBypass.isOAuth(url) {
+                if retryWithoutWeChat(webView) { return }
+                owner.onError("学校网页要求微信授权，已尝试跳过但未成功。")
+                return
+            }
             show(webView)
             if let url = webView.url, browser?.activeWebView === webView { owner.onFinish?(url) }
+            webView.evaluateJavaScript("document.body ? document.body.innerText.slice(0, 600) : ''") { [weak self, weak webView] value, _ in
+                guard let self, let webView else { return }
+                Task { @MainActor in
+                    guard self.browser?.activeWebView === webView,
+                          let text = value as? String,
+                          CampusWeChatBypass.isWeChatWall(text) else { return }
+                    _ = self.retryWithoutWeChat(webView)
+                }
+            }
         }
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
             if browser?.activeWebView === webView { failed(error) }
@@ -517,6 +590,28 @@ struct CampusSchoolBrowser: UIViewRepresentable {
             } else if ns.code != NSURLErrorCancelled && (ns.domain != "WebKitErrorDomain" || ns.code != 102) {
                 owner.onError("无法连接到 \(host)，请检查网络后重试。")
             }
+        }
+
+        private func rememberSchoolURL(_ webView: WKWebView) {
+            guard let url = webView.url, let host = url.host,
+                  CampusServerTrust.isUniversityHost(host) else { return }
+            lastSchoolURL[ObjectIdentifier(webView)] = url
+        }
+
+        private func neutralCodeRetryURL(_ webView: WKWebView) -> URL? {
+            let source = lastSchoolURL[ObjectIdentifier(webView)] ?? owner.entry
+            for code in CampusWeChatBypass.neutralCodes {
+                guard let target = CampusWeChatBypass.retryURL(for: source, code: code),
+                      neutralCodeAttempts.insert(target.absoluteString).inserted else { continue }
+                return target
+            }
+            return nil
+        }
+
+        private func retryWithoutWeChat(_ webView: WKWebView) -> Bool {
+            guard let target = neutralCodeRetryURL(webView) else { return false }
+            webView.load(URLRequest(url: target, timeoutInterval: 24))
+            return true
         }
     }
 }

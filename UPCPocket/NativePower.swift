@@ -16,7 +16,7 @@ private struct PowerInput: Codable {
     var isEmpty: Bool { building.isEmpty && room.isEmpty }
 }
 
-private let tangdaowanPowerPage = URL(string: "http://dfcz.upc.edu.cn/ShiYou/Default.aspx")!
+private let tangdaowanPowerPage = URL(string: "http://dfcz.upc.edu.cn/ShiYou/Default.aspx?code=0")!
 
 struct NativePowerView: View {
     @AppStorage("pocket.preferredCampus") private var preferred = "唐岛湾"
