@@ -2,13 +2,26 @@ import SwiftUI
 import WebKit
 
 @MainActor
-enum CampusIdentity {
+final class CampusIdentity: ObservableObject {
+    static let shared = CampusIdentity()
     private static let key = "campus.identity.store.v1"
+    private static let loginKey = "campus.identity.login.v1"
+    @Published private(set) var login = UserDefaults.standard.string(forKey: loginKey).flatMap(UUID.init(uuidString:))
+
+    private init() {}
+
     private(set) static var website: WKWebsiteDataStore = {
         let id = UserDefaults.standard.string(forKey:key).flatMap(UUID.init(uuidString:)) ?? UUID()
         UserDefaults.standard.set(id.uuidString, forKey:key)
         return WKWebsiteDataStore(forIdentifier:id)
     }()
+
+    static func rememberLogin(in store: WKWebsiteDataStore) {
+        guard store === website else { return }
+        let login = UUID()
+        UserDefaults.standard.set(login.uuidString, forKey: loginKey)
+        shared.login = login
+    }
 
     static func clearCardWebsiteData() async {
         let store = website
@@ -24,6 +37,8 @@ enum CampusIdentity {
 
     static func clear() async {
         CampusReadSession.clearSavedSessions()
+        UserDefaults.standard.removeObject(forKey: loginKey)
+        shared.login = nil
         let old = website
         let id = UUID()
         UserDefaults.standard.set(id.uuidString, forKey:key)
@@ -40,55 +55,44 @@ struct SchoolAccountSettings: View {
     private struct LoginAttempt: Identifiable { let id: UUID }
 
     @ObservedObject var timetable: SchoolTimetableStore
+    @ObservedObject private var school = CampusIdentity.shared
     @ObservedObject private var card = SchoolCardStore.shared
     @ObservedObject private var portalSession = CampusReadSession.portal
     @ObservedObject private var shiguangSession = CampusReadSession.shiguang
     @State private var portal = false
     @State private var confirm = false
     @State private var clearing = false
-    @State private var linkAfterSchoolLogin = false
-    @State private var queuedConnections: [Connection] = []
     @State private var connection: Connection?
-    @State private var skippedConnection = false
 
     var body: some View {
         List {
             Section {
-                if timetable.authenticated {
-                    Label("课表账号已登录", systemImage: "checkmark.circle")
-                    Button("刷新学校统一认证") { timetable.beginLogin() }
-                        .disabled(clearing)
-                    if Connection.allCases.contains(where: { !isConnected($0) }) {
-                        Button("关联其他校园服务", action: linkRemainingServices)
-                            .disabled(clearing)
-                    }
-                } else {
-                    Button("登录学校账号") {
-                        linkAfterSchoolLogin = true
-                        timetable.beginLogin()
-                    }
-                        .accessibilityIdentifier("school-account.sign-in")
-                        .disabled(clearing)
+                if school.login != nil || timetable.authenticated {
+                    Label("已保存学校会话", systemImage: "checkmark.circle")
                 }
+                Button(school.login == nil ? "登录学校账号" : "刷新学校统一认证") { timetable.beginLogin() }
+                    .accessibilityIdentifier("school-account.sign-in")
+                    .disabled(clearing)
                 Button("打开数字石大") { portal = true }
                     .disabled(clearing)
             } footer: {
-                Text("电费和预约页面再次要求学校密码时，可在这里刷新统一认证。")
+                Text("课表、成绩、e 站通、石光和校园卡会优先使用本机的学校会话。会话过期或学校要求验证时，按校方页面提示操作。")
             }
             Section("校园服务") {
                 ForEach(Connection.allCases) { service in
                     connectionRow(service)
                         .accessibilityIdentifier("school-account.connection.\(service)")
-                }
-                if !card.authenticated, let message = card.message {
-                    Text(message).font(.footnote).foregroundStyle(.secondary)
+                    if service == .card && !card.authenticated {
+                        if card.busy { ProgressView("正在验证校园卡登录") }
+                        else if let message = card.message { Text(message).font(.footnote).foregroundStyle(.secondary) }
+                    }
                 }
             }
             Button("退出或切换学校账号", role:.destructive) { confirm = true }.disabled(clearing)
             if clearing { ProgressView("正在清除学校会话") }
         }.navigationTitle("学校账号")
         .task {
-            card.restore(section: .balance, month: nil)
+            card.restore(section: .balance, month: nil, allowsSchoolLogin: false)
             await portalSession.restore(verify: NativePortalView.verify)
             await shiguangSession.restore(verify: NativeShiguangView.verify)
         }
@@ -103,24 +107,19 @@ struct SchoolAccountSettings: View {
         .sheet(isPresented: $portal) { CampusSchoolPage(entry: CampusServiceEntry.portal, title: "数字石大") }
         .sheet(item: Binding(get: { timetable.loginID.map(LoginAttempt.init) }, set: { value in
             if value == nil, let id = timetable.loginID { timetable.cancelLogin(id) }
-        }), onDismiss: {
-            guard linkAfterSchoolLogin else { return }
-            linkAfterSchoolLogin = false
-            if timetable.authenticated { linkRemainingServices() }
-        }) { attempt in
+        })) { attempt in
             TimetableLoginSheet(store: timetable, id: attempt.id).id(attempt.id)
         }
-        .sheet(item: $connection, onDismiss: connectionDismissed) { service in
+        .sheet(item: $connection) { service in
             switch service {
             case .portal:
-                NativePortalView.schoolSignIn(skip: skipAction(for: service))
+                NativePortalView.schoolSignIn()
             case .shiguang:
                 CampusServiceSignIn(session: shiguangSession, entry: CampusServiceEntry.shiguang,
-                                    verify: NativeShiguangView.verify, automaticallyVerify: true,
-                                    skip: skipAction(for: service))
+                                    verify: NativeShiguangView.verify, shouldVerify: NativeShiguangView.isBusinessPage)
             case .card:
-                SchoolCardAccountSignIn { token in
-                    card.login(token, section: .balance, month: nil)
+                SchoolCardAccountSignIn { result in
+                    card.login(result, section: .balance, month: nil)
                     connection = nil
                 }
             }
@@ -131,10 +130,7 @@ struct SchoolAccountSettings: View {
         if isConnected(service) {
             LabeledContent(service.rawValue, value: "已连接")
         } else {
-            Button {
-                queuedConnections.removeAll()
-                connection = service
-            } label: {
+            Button { connection = service } label: {
                 HStack {
                     Text(service.rawValue)
                     Spacer()
@@ -149,31 +145,6 @@ struct SchoolAccountSettings: View {
         case .portal: return portalSession.loggedIn
         case .shiguang: return shiguangSession.loggedIn
         case .card: return card.authenticated
-        }
-    }
-
-    private func linkRemainingServices() {
-        queuedConnections = Connection.allCases.filter { !isConnected($0) }
-        connection = queuedConnections.first
-    }
-
-    private func skipAction(for service: Connection) -> (() -> Void)? {
-        guard queuedConnections.first == service else { return nil }
-        return {
-            skippedConnection = true
-            connection = nil
-        }
-    }
-
-    private func connectionDismissed() {
-        guard let previous = queuedConnections.first else { return }
-        let shouldContinue = skippedConnection || isConnected(previous)
-        skippedConnection = false
-        if shouldContinue {
-            queuedConnections.removeFirst()
-            connection = queuedConnections.first
-        } else {
-            queuedConnections.removeAll()
         }
     }
 }

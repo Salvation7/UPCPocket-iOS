@@ -79,6 +79,7 @@ final class SchoolCardStore: ObservableObject {
     }
     private let sessionKey = "card"
     private var sessionRestoreTried = false
+    private var attemptedSchoolLogin: UUID?
     var websiteData: WKWebsiteDataStore { CampusIdentity.website }
     private var token: String?
     private var owner: String?
@@ -106,10 +107,16 @@ final class SchoolCardStore: ObservableObject {
         request.setValue("h5", forHTTPHeaderField: "synAccessSource")
         request.setValue("bearer " + token, forHTTPHeaderField: "synjones-auth")
         request.setValue("https://mb-xyk.upc.edu.cn/campus-card/", forHTTPHeaderField: "Referer")
+        return try await response(to: request)
+    }
+
+    private func response(to request: URLRequest, signingIn: Bool = false) async throws -> Data {
         let (bytes, response) = try await session.bytes(for: request)
         defer { bytes.task.cancel() }
-        guard let http = response as? HTTPURLResponse, http.url == url else { throw SchoolCardError.connection }
-        if [401, 403].contains(http.statusCode) || (300..<400).contains(http.statusCode) { throw SchoolCardError.login }
+        guard let http = response as? HTTPURLResponse, http.url == request.url else { throw SchoolCardError.connection }
+        if [401, 403].contains(http.statusCode) || (300..<400).contains(http.statusCode) || (signingIn && http.statusCode == 400) {
+            throw signingIn ? SchoolCardError.authorization : SchoolCardError.login
+        }
         guard http.statusCode == 200 else { throw SchoolCardError.connection }
         guard http.expectedContentLength <= Int64(SchoolCardProtocol.byteLimit) else { throw SchoolCardError.format }
         var data = Data()
@@ -121,40 +128,95 @@ final class SchoolCardStore: ObservableObject {
         return data
     }
 
-    func restore(section: SchoolCardSection, month: Date?) {
-        guard !authenticated, !busy, !sessionRestoreTried else { return }
-        sessionRestoreTried = true
-        guard let saved = CampusSessionVault.read(SavedSession.self, key: sessionKey),
-              saved.expires > Date(), let token = SchoolCardProtocol.token(saved.token) else { return }
-        connect(token, expectedOwner: saved.owner, expiry: saved.expires, section: section, month: month)
-    }
-
-    func login(_ candidate: String, section: SchoolCardSection, month: Date?) {
-        logout(renewBrowser: false)
-        guard let checked = SchoolCardProtocol.token(candidate) else { message = SchoolCardError.login.localizedDescription; return }
-        connect(checked, expectedOwner: nil, expiry: Date().addingTimeInterval(7 * 86400), section: section, month: month)
-    }
-
-    private func connect(_ checked: String, expectedOwner: String?, expiry: Date, section: SchoolCardSection, month: Date?) {
-        run(in: section) {
-            let data = try await self.read(.identity, token: checked)
-            let id = try SchoolCardProtocol.owner(data)
-            try Task.checkCancellation()
-            if let expectedOwner, id != expectedOwner { throw SchoolCardError.login }
-            if expectedOwner == nil {
-                try CampusSessionVault.save(SavedSession(token: checked, owner: id, expires: expiry), key: self.sessionKey)
-            }
-            self.token = checked
-            self.owner = id
-            self.authenticated = true
-            if section == .history {
-                self.month = month
-                try await self.loadPage(token: checked)
-                try await self.loadSummary(token: checked)
-            } else if section == .recharge {
-                try await self.loadRecharge(token: checked, owner: id)
-            } else { try await self.loadBalance(token: checked, owner: id) }
+    private func resolve(_ result: SchoolCardProtocol.LoginResult) async throws -> String {
+        switch result {
+        case .token(let token): return token
+        case .rejected: throw SchoolCardError.authorization
+        case .ticket(let ticket):
+            // The school's H5 SSO client exchanges a one-time service ticket for a card token.
+            // Both form fields carry that ticket. The app never reads the school password.
+            var request = URLRequest(url: SchoolCardProtocol.tokenEndpoint, cachePolicy: .reloadIgnoringLocalCacheData)
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            request.setValue("Basic bW9iaWxlX3NlcnZpY2VfcGxhdGZvcm06bW9iaWxlX3NlcnZpY2VfcGxhdGZvcm1fc2VjcmV0",
+                             forHTTPHeaderField: "Authorization")
+            request.setValue("https://mb-xyk.upc.edu.cn", forHTTPHeaderField: "Origin")
+            request.setValue("https://mb-xyk.upc.edu.cn/plat/", forHTTPHeaderField: "Referer")
+            request.setValue("h5", forHTTPHeaderField: "synAccessSource")
+            request.httpBody = Data(CampusSpaceHTTP.query([
+                ("username", ticket), ("password", ticket), ("grant_type", "password"), ("scope", "all"),
+                ("loginFrom", "h5"), ("logintype", "sso"), ("device_token", "h5"), ("synAccessSource", "h5")
+            ]).utf8)
+            return try SchoolCardProtocol.exchangedToken(await response(to: request, signingIn: true))
         }
+    }
+
+    func restore(section: SchoolCardSection, month: Date?, allowsSchoolLogin: Bool = true) {
+        guard !authenticated, !busy else { return }
+        let login = CampusIdentity.shared.login
+        let canReuse = allowsSchoolLogin && login != nil && attemptedSchoolLogin != login
+        let saved = sessionRestoreTried ? nil : CampusSessionVault.read(SavedSession.self, key: sessionKey)
+        sessionRestoreTried = true
+        guard saved != nil || canReuse else { return }
+        let website = self.websiteData
+        run(in: section) {
+            if let saved, saved.expires > Date(), let token = SchoolCardProtocol.token(saved.token) {
+                do {
+                    try await self.accept(token, expectedOwner: saved.owner, expiry: saved.expires, section: section, month: month)
+                    return
+                } catch SchoolCardError.login {
+                    try Task.checkCancellation()
+                    self.clearSession()
+                }
+            }
+            guard canReuse, CampusIdentity.shared.login == login else { throw SchoolCardError.login }
+            self.attemptedSchoolLogin = login
+            let result: SchoolCardProtocol.LoginResult
+            do {
+                result = try await CampusSilentSignIn.read(entry: SchoolCardProtocol.entry, host: SchoolCardProtocol.host,
+                                                          website: website) { view, url in
+                    await SchoolCardWebSession.loginResult(in: view, url: url, website: website)
+                }
+            } catch CampusOnlineFailure.login {
+                throw SchoolCardError.login
+            } catch {
+                if Task.isCancelled, self.attemptedSchoolLogin == login { self.attemptedSchoolLogin = nil }
+                throw error
+            }
+            let token = try await self.resolve(result)
+            try await self.accept(token, expectedOwner: saved?.owner, expiry: Date().addingTimeInterval(7 * 86400),
+                                  section: section, month: month, save: true)
+            self.attemptedSchoolLogin = nil
+        }
+    }
+
+    func login(_ result: SchoolCardProtocol.LoginResult, section: SchoolCardSection, month: Date?) {
+        logout(renewBrowser: false)
+        run(in: section) {
+            let token = try await self.resolve(result)
+            try await self.accept(token, expectedOwner: nil, expiry: Date().addingTimeInterval(7 * 86400),
+                                  section: section, month: month, save: true)
+        }
+    }
+
+    private func accept(_ checked: String, expectedOwner: String?, expiry: Date, section: SchoolCardSection, month: Date?,
+                        save: Bool = false) async throws {
+        let data = try await read(.identity, token: checked)
+        let id = try SchoolCardProtocol.owner(data)
+        try Task.checkCancellation()
+        if let expectedOwner, id != expectedOwner { throw SchoolCardError.login }
+        if save { try CampusSessionVault.save(SavedSession(token: checked, owner: id, expires: expiry), key: sessionKey) }
+        token = checked
+        owner = id
+        authenticated = true
+        if section == .history {
+            self.month = month
+            try await loadPage(token: checked)
+            try await loadSummary(token: checked)
+        } else if section == .recharge {
+            try await loadRecharge(token: checked, owner: id)
+        } else { try await loadBalance(token: checked, owner: id) }
     }
 
     func clearVerifiedSession() {
@@ -329,6 +391,12 @@ final class SchoolCardStore: ObservableObject {
 
     func logout(renewBrowser: Bool = true) {
         cancel()
+        clearSession()
+        sessionRestoreTried = renewBrowser
+        if renewBrowser { attemptedSchoolLogin = CampusIdentity.shared.login }
+    }
+
+    private func clearSession() {
         resetHistory()
         message = nil
         token = nil
@@ -336,7 +404,6 @@ final class SchoolCardStore: ObservableObject {
         balance = nil
         authenticated = false
         CampusSessionVault.remove(sessionKey)
-        sessionRestoreTried = renewBrowser
         rechargeRules = nil
         pending = nil
         orderMessage = nil

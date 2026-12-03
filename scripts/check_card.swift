@@ -36,7 +36,7 @@ enum CardFixture {
         precondition(SchoolCardProtocol.displayedRechargeAmounts(custom) == [2000, 3000, 5000, 10000, 20000])
         precondition(!SchoolCardProtocol.displayedRechargeAmounts(preset).contains(3000))
         let webLogin = URL(string: "http://mb-xyk.upc.edu.cn/plat/login?synjones-auth=synthetic")!
-        precondition(SchoolCardProtocol.resultToken(webLogin) == nil)
+        precondition(SchoolCardProtocol.loginResult(webLogin) == nil)
         precondition(SchoolCardProtocol.navigationRoute(webLogin) == "http://mb-xyk.upc.edu.cn/plat/login")
         let cashierContinuation = URL(string: "https://wx.tenpay.com/cgi-bin/example")!
         precondition(SchoolCardProtocol.cashierOrder(cashierContinuation) == nil)
@@ -131,16 +131,32 @@ enum CardFixture {
         precondition(items.contains(URLQueryItem(name: "timeTo", value: "2024-02-29")))
         precondition(!items.contains(where: { $0.name == "sno" }))
         let origin = "https://mb-xyk.upc.edu.cn"
-        precondition(SchoolCardProtocol.resultToken(URL(string: origin + "/plat/?synjones-auth=bearer%20synthetic")!) == "synthetic")
+        precondition(SchoolCardProtocol.loginResult(URL(string: origin + "/plat/?synjones-auth=bearer%20synthetic")!) == .token("synthetic"))
+        let transit = origin + "/plat/?name=loginTransit&ticket="
+        precondition(SchoolCardProtocol.loginResult(URL(string: transit + "synthetic%2Bticket")!) == .ticket("synthetic+ticket"))
         for link in [
             origin + "/plat/?ticket=synthetic",
             origin + "/plat/?synjones-auth=x&ticket=y",
             origin + "/plat/?synjones-auth=x&synjones-auth=y",
+            origin + "/plat/?visitor=1&synjones-auth=x",
+            transit + "x&ticket=y",
+            transit + "x%20y"
+        ] { precondition(SchoolCardProtocol.loginResult(URL(string: link)!) == .rejected) }
+        for link in [
             origin + "/other/?synjones-auth=x",
             origin + "/plat/%2e%2e/other?synjones-auth=x",
             "https://example.invalid/plat/?synjones-auth=x",
             "http://mb-xyk.upc.edu.cn/plat/?synjones-auth=x"
-        ] { precondition(SchoolCardProtocol.resultToken(URL(string: link)!) == nil) }
+        ] { precondition(SchoolCardProtocol.loginResult(URL(string: link)!) == nil) }
+        let callback = "/berserker-auth/cas/login/wislearn?targetUrl=example%253F&ticket=ST-synthetic%2Bvalue"
+        precondition(SchoolCardProtocol.secureCASCallback(URL(string: "http://mb-xyk.upc.edu.cn" + callback)!)?.absoluteString == origin + callback)
+        precondition(SchoolCardProtocol.secureCASCallback(URL(string: "http://example.invalid" + callback)!) == nil)
+        let exchanged = try SchoolCardProtocol.exchangedToken(Data(#"{"access_token":"synthetic"}"#.utf8))
+        precondition(exchanged == "synthetic")
+        do {
+            _ = try SchoolCardProtocol.exchangedToken(Data(#"{"code":1,"message":"服务大厅未授权"}"#.utf8))
+            preconditionFailure("Rejected exchange produced a token")
+        } catch SchoolCardError.authorization {}
         try checkRecharge()
         print("Card fixtures passed (identity, balances, turnover, recharge rules, account checks, checkout URLs and order recovery)")
     }

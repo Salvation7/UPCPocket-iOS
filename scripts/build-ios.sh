@@ -51,6 +51,9 @@ if [[ "$MODE" == all || "$MODE" == test ]]; then
   xcrun swiftc "$ROOT_DIR/UPCPocket/SchoolTimetableProtocol.swift" \
     "$ROOT_DIR/scripts/check_timetable.swift" -o "$WORK_DIR/check-timetable"
   "$WORK_DIR/check-timetable" | tee "$DIAGNOSTICS_DIR/timetable-check.log"
+  xcrun swiftc "$ROOT_DIR/UPCPocket/SchoolGrades.swift" \
+    "$ROOT_DIR/scripts/check_grades.swift" -o "$WORK_DIR/check-grades"
+  "$WORK_DIR/check-grades" | tee "$DIAGNOSTICS_DIR/grades-check.log"
   xcrun swiftc "$ROOT_DIR/UPCPocket/PocketFocusState.swift" \
     "$ROOT_DIR/scripts/check_focus.swift" -o "$WORK_DIR/check-focus"
   "$WORK_DIR/check-focus" | tee "$DIAGNOSTICS_DIR/focus-check.log"

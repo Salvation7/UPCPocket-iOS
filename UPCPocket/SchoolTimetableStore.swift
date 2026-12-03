@@ -2,8 +2,7 @@ import SwiftUI
 import Security
 import WebKit
 
-// Only timetable business cookies reach URLSession. The CAS web view and its other
-// cookies are discarded at the end of each interactive login.
+// Only timetable business cookies reach the native timetable client.
 private struct TimetableCookie: Codable {
     let name: String
     let value: String
@@ -171,6 +170,7 @@ final class SchoolTimetableStore: ObservableObject {
     private var transport = TimetableTransport()
     private var job: Task<Void, Never>?
     private var generation = UUID()
+    private var attemptedSchoolLogin: UUID?
     var authenticated: Bool { session != nil }
     var displayed: SchoolClassWeek? { selectedTerm.flatMap { cache?.week(for: $0, number: selectedWeek) } }
 
@@ -191,8 +191,9 @@ final class SchoolTimetableStore: ObservableObject {
         selectedWeek = selectedTerm.map(saved.index.initialWeek(for:)) ?? 1
     }
 
-    func logout() {
+    func logout(allowSchoolReconnect: Bool = false) {
         job?.cancel()
+        if !allowSchoolReconnect { attemptedSchoolLogin = CampusIdentity.shared.login }
         generation = UUID()
         transport.close()
         transport = TimetableTransport()
@@ -229,34 +230,64 @@ final class SchoolTimetableStore: ObservableObject {
         message = nil
     }
 
-    func verify(_ cookies: [HTTPCookie], login id: UUID) {
-        guard id == loginID, !busy else { return }
+    func verify(_ cookies: [HTTPCookie], login id: UUID, website: WKWebsiteDataStore) {
+        guard id == loginID, !busy, website === CampusIdentity.website else { return }
         let new = TimetableSession(id: id, cookies: cookies.compactMap(TimetableCookie.init))
         guard new.header(for: SchoolTimetableEndpoint.index) != nil else {
             message = "请先完成学校认证，再点「完成登录」。"
             return
         }
         run {
-            let (data, updated) = try await self.transport.fetch(new)
-            let index = try SchoolTimetableProtocol.parseIndex(data)
-            try Task.checkCancellation()
-            guard self.loginID == id else { return }
-            let saved = SchoolTimetableCache(sessionID: id, index: index)
-            do {
-                try TimetableVault.save(saved)
-                try TimetableVault.save(updated)
-            } catch {
-                try? TimetableVault.remove(id)
-                throw TimetableFailure.storage
-            }
-            let previous = UserDefaults.standard.string(forKey: TimetableVault.activeKey).flatMap(UUID.init(uuidString:))
-            UserDefaults.standard.set(id.uuidString, forKey: TimetableVault.activeKey)
-            self.session = updated
-            self.apply(saved, keepSelection: false)
-            self.loginID = nil
-            if let previous, previous != id { try? TimetableVault.remove(previous) }
-            try await self.loadSelected()
+            try await self.establish(new, website: website, interactive: true)
         }
+    }
+
+    func reuseSchoolLogin() {
+        guard !authenticated, !busy, loginID == nil, let login = CampusIdentity.shared.login,
+              attemptedSchoolLogin != login else { return }
+        attemptedSchoolLogin = login
+        let website = CampusIdentity.website
+        run {
+            do {
+                let new: TimetableSession = try await CampusSilentSignIn.read(entry: SchoolTimetableEndpoint.login,
+                    host: "app.upc.edu.cn", website: website) { _, url in
+                    guard SchoolTimetableEndpoint.isSchedulePage(url) else { return nil }
+                    let cookies = await website.httpCookieStore.allCookies()
+                    let session = TimetableSession(id: UUID(), cookies: cookies.compactMap(TimetableCookie.init))
+                    return session.header(for: SchoolTimetableEndpoint.index) == nil ? nil : session
+                }
+                try await self.establish(new, website: website, interactive: false)
+                self.attemptedSchoolLogin = nil
+            } catch CampusOnlineFailure.login {
+                throw TimetableFailure.authentication
+            }
+        }
+    }
+
+    private func establish(_ next: TimetableSession, website: WKWebsiteDataStore, interactive: Bool) async throws {
+        let (data, updated) = try await transport.fetch(next)
+        let index = try SchoolTimetableProtocol.parseIndex(data)
+        try Task.checkCancellation()
+        if interactive && loginID != next.id { return }
+        guard website === CampusIdentity.website else { return }
+        let saved = SchoolTimetableCache(sessionID: next.id, index: index)
+        do {
+            try TimetableVault.save(saved)
+            try TimetableVault.save(updated)
+        } catch {
+            try? TimetableVault.remove(next.id)
+            throw TimetableFailure.storage
+        }
+        let previous = UserDefaults.standard.string(forKey: TimetableVault.activeKey).flatMap(UUID.init(uuidString:))
+        UserDefaults.standard.set(next.id.uuidString, forKey: TimetableVault.activeKey)
+        session = updated
+        apply(saved, keepSelection: false)
+        if interactive {
+            CampusIdentity.rememberLogin(in: website)
+            loginID = nil
+        }
+        if let previous, previous != next.id { try? TimetableVault.remove(previous) }
+        try await loadSelected()
     }
 
     func selectCurrentWeek() {
@@ -330,7 +361,7 @@ final class SchoolTimetableStore: ObservableObject {
             do { try await action() }
             catch {
                 guard generation == token, !Task.isCancelled else { return }
-                if case TimetableFailure.authentication = error, self.session != nil, self.loginID == nil { logout() }
+                if case TimetableFailure.authentication = error, self.session != nil, self.loginID == nil { logout(allowSchoolReconnect: true) }
                 if let failure = error as? TimetableFailure { message = failure.localizedDescription }
                 else { message = "未能连接学校课表，请检查校园网络后重试。" }
             }

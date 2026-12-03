@@ -14,16 +14,21 @@ struct CampusBrowser: UIViewControllerRepresentable {
 
 struct CampusBrowserLink<Label: View>: View {
     let url: URL
+    var schoolPageTitle: String? = nil
     @ViewBuilder let label: () -> Label
     @State private var opened = false
     var body: some View {
         Button { opened = true } label: { label() }
-            .sheet(isPresented: $opened) { CampusBrowser(url: url).ignoresSafeArea() }
+            .sheet(isPresented: $opened) {
+                if CampusServiceEntry.usesSharedSession(url) {
+                    CampusSchoolPage(entry: url, title: schoolPageTitle ?? "学校网页")
+                } else {
+                    CampusBrowser(url: url).ignoresSafeArea()
+                }
+            }
     }
 }
 
-/// 校方站点统一使用 `upc.edu.cn` 及其子域名。学校部分站点证书过期时，
-/// 内嵌浏览器接受系统交来的服务器信任对象，让校方页面继续加载。
 enum CampusServerTrust {
     static func isUniversityHost(_ host: String) -> Bool {
         let normalized = host.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
@@ -35,7 +40,7 @@ enum CampusServerTrust {
         let space = challenge.protectionSpace
         guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust,
               isUniversityHost(space.host),
-              let trust = space.serverTrust else {
+              let trust = space.serverTrust, SecTrustEvaluateWithError(trust, nil) else {
             completionHandler(.performDefaultHandling, nil)
             return
         }
@@ -70,13 +75,14 @@ enum CampusWeChatBypass {
 }
 
 enum CampusOnlineFailure: LocalizedError {
-    case login, changed, unavailable, storage
+    case login, changed, unavailable, accessDenied, storage
     var errorDescription: String? {
         switch self {
         case .login: return "请登录学校服务后重新读取。"
         case .changed: return "学校返回的数据格式有变化，请刷新或使用学校页面核对。"
         case .storage: return "无法恢复之前的学校登录，请解锁手机后重试。"
         case .unavailable: return "学校服务暂时无法访问，请检查校园网络并重试。"
+        case .accessDenied: return "学校服务拒绝了当前请求，请检查校园网络或在校方网页核对权限。"
         }
     }
 }
@@ -96,6 +102,9 @@ private final class NoCampusRedirect: NSObject, URLSessionTaskDelegate {
 enum CampusServiceEntry {
     static let portal = URL(string: "https://portal.upc.edu.cn/")!
     static let forms = URL(string: "https://service.upc.edu.cn/v2/site/login")!
+    static let portalLogin = URL(string: "https://cas.upc.edu.cn/cas/login?service=https%3A%2F%2Fservice.upc.edu.cn%2Fsite%2Flogin%2Fcas-login%3Fredirect_url%3Dhttps%253A%252F%252Fservice.upc.edu.cn%252Fv2%252Fsite%252Findex&from=wap&noAutoRedirect=1")!
+    static let portalIndex = URL(string: "https://service.upc.edu.cn/v2/site/index")!
+    static let academicLogin = URL(string: "https://jwxt.upc.edu.cn/sso.jsp")!
     static let shiguang = URL(string: "https://cas.upc.edu.cn/cas/login?service=http%3A%2F%2Fdekt.upc.edu.cn%2Fcaslogin.jsp")!
     static let shiguangList = URL(string: "https://dekt.upc.edu.cn/actvMng/actvMngFront!jumpActvCampListPageForWeb.action?page=1&oper=1")!
 
@@ -106,6 +115,143 @@ enum CampusServiceEntry {
 
     static func displayAddress(_ url: URL) -> String? {
         url.host.map { url.scheme == "http" ? "http://\($0)" : $0 }
+    }
+
+    static func usesSharedSession(_ url: URL) -> Bool {
+        guard let host = httpsHost(url) else { return false }
+        return ["app.upc.edu.cn", "jwxt.upc.edu.cn", "portal.upc.edu.cn", "i.upc.edu.cn",
+                "service.upc.edu.cn", "libspace.upc.edu.cn"].contains(host)
+    }
+
+    static func isCASLogin(_ url: URL) -> Bool {
+        httpsHost(url) == "cas.upc.edu.cn" && url.path == "/cas/login"
+    }
+
+    static func isLoginRedirect(_ url: URL, serviceHost: String) -> Bool {
+        if isCASLogin(url) { return true }
+        guard httpsHost(url) == serviceHost else { return false }
+        if serviceHost == "service.upc.edu.cn", url.path == "/api/login/main" { return true }
+        return ["/v2/site/login", "/login.jsp"].contains(url.path)
+    }
+
+    // The registered CAS service uses HTTP. Deliver its ticket to the same endpoint over TLS.
+    static func secureShiguangCallback(_ url: URL) -> URL? {
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme == "http", parts.host == "dekt.upc.edu.cn", parts.port == nil,
+              parts.user == nil, parts.password == nil, parts.fragment == nil,
+              parts.percentEncodedPath == "/caslogin.jsp", let items = parts.queryItems, items.count == 1,
+              items[0].name == "ticket", let ticket = items[0].value, ticket.hasPrefix("ST-"),
+              (8...4096).contains(ticket.utf8.count), ticket.utf8.allSatisfy({ (33...126).contains($0) }) else { return nil }
+        parts.scheme = "https"
+        return parts.url
+    }
+}
+
+/// Lets WebKit follow the school's normal redirects using its existing CAS session.
+/// Interactive authentication always happens in a visible school page.
+@MainActor
+final class CampusSilentSignIn: NSObject, WKNavigationDelegate {
+    private let web: WKWebView
+    private let host: String
+    private var finished: (url: URL, time: ContinuousClock.Instant)?
+    private var cardResult: URL?
+    private var failure: CampusOnlineFailure?
+
+    private init(website: WKWebsiteDataStore, host: String) {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = website
+        web = WKWebView(frame: .zero, configuration: configuration)
+        self.host = host
+        super.init()
+        web.navigationDelegate = self
+    }
+
+    static func read<Value>(entry: URL, host: String, website: WKWebsiteDataStore,
+                            value: (WKWebView, URL) async -> Value?) async throws -> Value {
+        let attempt = CampusSilentSignIn(website: website, host: host)
+        let deadline = ContinuousClock.now + .seconds(12)
+        attempt.web.load(URLRequest(url: entry, timeoutInterval: 12))
+        defer { attempt.web.stopLoading() }
+        while ContinuousClock.now < deadline {
+            try Task.checkCancellation()
+            guard website === CampusIdentity.website else { throw CancellationError() }
+            if let failure = attempt.failure { throw failure }
+            if let url = attempt.cardResult {
+                guard let result = await value(attempt.web, url), website === CampusIdentity.website else {
+                    throw CampusOnlineFailure.login
+                }
+                try Task.checkCancellation()
+                return result
+            }
+            if let finished = attempt.finished, attempt.web.url == finished.url, !attempt.web.isLoading {
+                if CampusServiceEntry.isCASLogin(finished.url), finished.time.duration(to: .now) > .seconds(2) {
+                    throw CampusOnlineFailure.login
+                }
+                if CampusServiceEntry.httpsHost(finished.url) == host,
+                   let result = await value(attempt.web, finished.url), attempt.finished?.url == finished.url,
+                   attempt.web.url == finished.url, website === CampusIdentity.website {
+                    try Task.checkCancellation()
+                    return result
+                }
+            }
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        throw CampusOnlineFailure.unavailable
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let url = action.request.url else {
+            decisionHandler(.cancel)
+            return
+        }
+        if action.targetFrame?.isMainFrame == false {
+            decisionHandler(.allow)
+            return
+        }
+        if host == "dekt.upc.edu.cn", let secureURL = CampusServiceEntry.secureShiguangCallback(url) {
+            decisionHandler(.cancel)
+            webView.load(URLRequest(url: secureURL, timeoutInterval: 12))
+            return
+        }
+        if host == SchoolCardProtocol.host, action.request.httpMethod == "GET" {
+            if let secureURL = SchoolCardProtocol.secureCASCallback(url) {
+                decisionHandler(.cancel)
+                webView.load(URLRequest(url: secureURL, timeoutInterval: 12))
+                return
+            }
+            if SchoolCardProtocol.loginResult(url) != nil {
+                cardResult = url
+                decisionHandler(.cancel)
+                return
+            }
+        }
+        guard let destination = CampusServiceEntry.httpsHost(url), [host, "cas.upc.edu.cn"].contains(destination) else {
+            failure = .unavailable
+            decisionHandler(.cancel)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { finished = nil }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if let url = webView.url { finished = (url, .now) }
+    }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        webViewDidFail(error)
+    }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        webViewDidFail(error)
+    }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { failure = .unavailable }
+
+    private func webViewDidFail(_ error: Error) {
+        let value = error as NSError
+        if !(value.domain == NSURLErrorDomain && value.code == NSURLErrorCancelled),
+           !(value.domain == "WebKitErrorDomain" && value.code == 102) {
+            failure = .unavailable
+        }
     }
 }
 
@@ -165,20 +311,29 @@ private struct CampusSessionCookie: Codable {
 final class CampusReadSession: ObservableObject {
     static let portal = CampusReadSession(host: "service.upc.edu.cn")
     static let shiguang = CampusReadSession(host: "dekt.upc.edu.cn")
+    static let grades = CampusReadSession(host: "app.upc.edu.cn", savesSession: false)
 
     let host: String
+    private let savesSession: Bool
     @Published private(set) var generation = UUID()
     @Published private(set) var loggedIn = false
+    @Published private(set) var reconnecting = false
+    @Published private(set) var reconnectMessage: String?
     private var cookies: [CampusSessionCookie] = []
     private var restored = false
-    init(host: String) { self.host = host }
+    private var attemptedSchoolLogin: UUID?
+    init(host: String, savesSession: Bool = true) {
+        self.host = host
+        self.savesSession = savesSession
+    }
     static func clearSavedSessions() {
         portal.end()
         shiguang.end()
+        grades.end()
     }
 
     func restore(verify: @MainActor (CampusReadSession) async throws -> Void) async {
-        guard !loggedIn, !restored else { return }
+        guard savesSession, !loggedIn, !restored else { return }
         restored = true
         let store = CampusIdentity.website
         let values = CampusSessionVault.read([CampusSessionCookie].self, key: host)?.filter { $0.expires > Date() } ?? []
@@ -192,32 +347,72 @@ final class CampusReadSession: ObservableObject {
         }
     }
 
+    func reuseSchoolLogin(entry: URL, verify: @MainActor (CampusReadSession) async throws -> Void,
+                          shouldVerify: (URL) -> Bool) async {
+        await restore(verify: verify)
+        guard !Task.isCancelled, !loggedIn, let login = CampusIdentity.shared.login,
+              attemptedSchoolLogin != login, !reconnecting else { return }
+        attemptedSchoolLogin = login
+        reconnectMessage = nil
+        reconnecting = true
+        defer { reconnecting = false }
+        let website = CampusIdentity.website
+        let before = generation
+        do {
+            let values: [HTTPCookie] = try await CampusSilentSignIn.read(entry: entry, host: host, website: website) { _, url in
+                guard shouldVerify(url) else { return nil }
+                let cookies = await website.httpCookieStore.allCookies()
+                return cookies.contains { CampusSessionCookie($0, host: self.host) != nil } ? cookies : nil
+            }
+            guard before == generation, CampusIdentity.shared.login == login else { return }
+            try await signIn(with: values, store: website, verify: verify)
+        } catch CampusOnlineFailure.login {
+            // The visible school login is available when CAS needs interaction.
+        } catch {
+            guard before == generation, attemptedSchoolLogin == login else { return }
+            if Task.isCancelled { attemptedSchoolLogin = nil }
+            else { reconnectMessage = ((error as? CampusOnlineFailure) ?? .unavailable).localizedDescription }
+        }
+    }
+
+    func retrySchoolLogin() {
+        attemptedSchoolLogin = nil
+        reconnectMessage = nil
+    }
+
+    func disconnect() {
+        attemptedSchoolLogin = CampusIdentity.shared.login
+        end()
+    }
+
     func end() {
-        CampusSessionVault.remove(host)
+        if savesSession { CampusSessionVault.remove(host) }
         cookies = []
         loggedIn = false
+        reconnectMessage = nil
         generation = UUID()
     }
     func signIn(with values: [HTTPCookie], store: WKWebsiteDataStore,
                 verify: @MainActor (CampusReadSession) async throws -> Void) async throws {
         let usable = Array(values.compactMap { CampusSessionCookie($0, host: host) }.prefix(32))
-        try await accept(usable, store: store, verify: verify)
-        try CampusSessionVault.save(usable, key: host)
+        try await accept(usable, store: store, persist: savesSession, verify: verify)
     }
-    private func accept(_ usable: [CampusSessionCookie], store: WKWebsiteDataStore,
+    private func accept(_ usable: [CampusSessionCookie], store: WKWebsiteDataStore, persist: Bool = false,
                         verify: @MainActor (CampusReadSession) async throws -> Void) async throws {
         let initial = generation
         guard !usable.isEmpty else { throw CampusOnlineFailure.login }
-        let candidate = CampusReadSession(host: host)
+        let candidate = CampusReadSession(host: host, savesSession: false)
         candidate.cookies = usable
         try await verify(candidate)
         try Task.checkCancellation()
         guard initial == generation, store === CampusIdentity.website else { throw CampusOnlineFailure.login }
+        if persist { try CampusSessionVault.save(usable, key: host) }
         cookies = usable
         loggedIn = true
+        reconnectMessage = nil
         generation = UUID()
     }
-    func read(_ path: String, query: [URLQueryItem] = []) async throws -> Data {
+    func read(_ path: String, query: [URLQueryItem] = [], form: [(String, String)]? = nil, referer: URL? = nil) async throws -> Data {
         var destination = URLComponents()
         destination.scheme = "https"
         destination.host = host
@@ -227,7 +422,22 @@ final class CampusReadSession: ObservableObject {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 22)
         let matches = cookies.filter { $0.matches(path) }.sorted { $0.path.count > $1.path.count }
         if !matches.isEmpty { request.setValue(matches.map { "\($0.name)=\($0.value)" }.joined(separator: "; "), forHTTPHeaderField: "Cookie") }
-        request.setValue("application/json,text/html;q=0.9,*/*;q=0.5", forHTTPHeaderField: "Accept")
+        let accept = if host == "service.upc.edu.cn" {
+            referer == nil ? "application/json" : "application/json, text/plain, */*"
+        } else {
+            "application/json,text/html;q=0.9,*/*;q=0.5"
+        }
+        request.setValue(accept, forHTTPHeaderField: "Accept")
+        request.setValue("zh-CN,zh;q=0.9", forHTTPHeaderField: "Accept-Language")
+        if let referer {
+            request.setValue(referer.absoluteString, forHTTPHeaderField: "Referer")
+            request.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+        }
+        if let form {
+            request.httpMethod = "POST"
+            request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            request.httpBody = Data(CampusSpaceHTTP.query(form).utf8)
+        }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         configuration.httpCookieStorage = nil
@@ -235,15 +445,30 @@ final class CampusReadSession: ObservableObject {
         let client = URLSession(configuration: configuration, delegate: NoCampusRedirect(), delegateQueue: nil)
         defer { client.invalidateAndCancel() }
         let (stream, response) = try await client.bytes(for: request)
-        guard let result = response as? HTTPURLResponse else { throw CampusOnlineFailure.unavailable }
+        guard let result = response as? HTTPURLResponse, result.url == url else { throw CampusOnlineFailure.unavailable }
         switch result.statusCode {
         case 200: break
-        case 300..<400, 401, 403: throw CampusOnlineFailure.login
+        case 401: throw CampusOnlineFailure.login
+        case 403: throw CampusOnlineFailure.accessDenied
+        case 300..<400:
+            if let location = result.value(forHTTPHeaderField: "Location"),
+               let redirect = URL(string: location, relativeTo: url)?.absoluteURL,
+               CampusServiceEntry.isLoginRedirect(redirect, serviceHost: host) {
+                throw CampusOnlineFailure.login
+            }
+            throw CampusOnlineFailure.unavailable
         default: throw CampusOnlineFailure.unavailable
         }
+        let limit: Int
+        switch host {
+        case "dekt.upc.edu.cn": limit = 3_000_000
+        case "app.upc.edu.cn": limit = 4 * 1024 * 1024
+        default: limit = 2 * 1024 * 1024
+        }
+        guard result.expectedContentLength <= Int64(limit) else { throw CampusOnlineFailure.changed }
         var data = Data()
         for try await byte in stream {
-            guard data.count < 2_000_000 else { throw CampusOnlineFailure.changed }
+            guard data.count < limit else { throw CampusOnlineFailure.changed }
             data.append(byte)
         }
         return data
@@ -254,9 +479,7 @@ struct CampusServiceSignIn: View {
     @ObservedObject var session: CampusReadSession
     let entry: URL
     let verify: @MainActor (CampusReadSession) async throws -> Void
-    var automaticallyVerify = false
-    var skip: (() -> Void)? = nil
-    var entryInstruction: String? = nil
+    var shouldVerify: (URL) -> Bool = { _ in true }
     @Environment(\.dismiss) private var dismiss
     @State private var store = CampusIdentity.website
     @State private var isBusinessPage = false
@@ -270,9 +493,6 @@ struct CampusServiceSignIn: View {
         NavigationStack {
             VStack(spacing: 0) {
                 if let address { Text(address).font(.caption).foregroundStyle(.secondary).padding(.vertical, 4) }
-                if let entryInstruction, !isBusinessPage {
-                    Text(entryInstruction).font(.footnote).foregroundStyle(.secondary).padding(8)
-                }
                 if let message { Text(message).font(.footnote).padding(8) }
                 if loading { ProgressView("正在打开学校登录").padding(8) }
                 CampusSchoolBrowser(
@@ -286,7 +506,7 @@ struct CampusServiceSignIn: View {
                         isBusinessPage = false
                         message = value
                     }, onFinish: { url in
-                        if automaticallyVerify, attempt == nil, canVerifySession(at: url) {
+                        if attempt == nil, canVerifySession(at: url) {
                             attempt = UUID()
                         }
                     }
@@ -297,8 +517,13 @@ struct CampusServiceSignIn: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(attempt == nil ? "完成登录" : "正在验证") { attempt = UUID() }
-                        .disabled(!isBusinessPage || attempt != nil)
+                    Button(attempt == nil ? "完成登录" : "正在验证") {
+                        guard isBusinessPage else {
+                            message = "请先按下方校方页面的提示完成登录，再点「完成登录」。"
+                            return
+                        }
+                        attempt = UUID()
+                    }.disabled(loading || attempt != nil)
                 }
                 ToolbarItem(placement: .bottomBar) {
                     Button("重新加载", systemImage: "arrow.clockwise") {
@@ -309,18 +534,17 @@ struct CampusServiceSignIn: View {
                         reload = UUID()
                     }.disabled(attempt != nil)
                 }
-                ToolbarItem(placement: .bottomBar) {
-                    if let skip { Button("跳过此服务", action: skip) }
-                }
             }
         }
         .task(id: attempt) {
             guard attempt != nil else { return }
+            message = nil
             defer { if !Task.isCancelled { attempt = nil } }
             let values = await store.httpCookieStore.allCookies()
             do {
                 guard isBusinessPage else { throw CampusOnlineFailure.login }
                 try await session.signIn(with: values, store: store, verify: verify)
+                CampusIdentity.rememberLogin(in: store)
                 dismiss()
             } catch {
                 if !Task.isCancelled { message = error.localizedDescription }
@@ -329,13 +553,7 @@ struct CampusServiceSignIn: View {
     }
 
     private func canVerifySession(at url: URL) -> Bool {
-        if CampusServiceEntry.httpsHost(url) == session.host { return true }
-        // Shiguang returns from CAS on HTTP; session verification still reads the HTTPS API.
-        return session.host == CampusServiceEntry.shiguangList.host
-            && url.scheme == "http"
-            && url.host?.lowercased() == session.host
-            && url.user == nil && url.password == nil
-            && (url.port == nil || url.port == 80)
+        CampusServiceEntry.httpsHost(url) == session.host && shouldVerify(url)
     }
 }
 
@@ -542,6 +760,11 @@ struct CampusSchoolBrowser: UIViewRepresentable {
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             guard let target = action.request.url else {
                 decisionHandler(.allow)
+                return
+            }
+            if action.targetFrame?.isMainFrame == true, let secureURL = CampusServiceEntry.secureShiguangCallback(target) {
+                decisionHandler(.cancel)
+                webView.load(URLRequest(url: secureURL, timeoutInterval: 24))
                 return
             }
             if owner.onWeChatRequired == nil, CampusWeChatBypass.isOAuth(target) {
