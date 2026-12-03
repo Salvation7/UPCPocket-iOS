@@ -26,11 +26,12 @@ struct SchoolCardTotals {
 }
 
 enum SchoolCardError: LocalizedError {
-    case login, account, format, connection, pagination, blockedCard, amount, pending, storage
+    case login, authorization, account, format, connection, pagination, blockedCard, amount, pending, storage
 
     var errorDescription: String? {
         switch self {
         case .login: return "校园卡登录已失效，请重新登录。"
+        case .authorization: return "校方未能授权校园卡登录，请重新连接。若仍失败，请在校方校园卡页面核对权限。"
         case .account: return "无法确认本人的校园卡，请在校方页面核对。"
         case .format: return "校方数据格式暂无法识别，请在校方页面核对。"
         case .connection: return "未能连接校园卡服务，请检查校园网络后重试。"
@@ -47,6 +48,7 @@ enum SchoolCardProtocol {
     static let host = "mb-xyk.upc.edu.cn"
     static let cashierHost = "wx.tenpay.com"
     static let entry = URL(string: "https://mb-xyk.upc.edu.cn/berserker-auth/cas/redirect/wislearn?targetUrl=https%3A%2F%2Fmb-xyk.upc.edu.cn%2Fplat%2F%3Fname%3DloginTransit")!
+    static let tokenEndpoint = URL(string: "https://mb-xyk.upc.edu.cn/berserker-auth/oauth/token")!
     static let rechargePage = URL(string: "https://mb-xyk.upc.edu.cn/campus-card/?name=cardRecharge")!
     static let guide = URL(string: "https://nic.upc.edu.cn/7489/list.htm")!
     static let pageSize = 50
@@ -123,6 +125,9 @@ enum SchoolCardProtocol {
               let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { throw SchoolCardError.format }
         let code = try integer(root["code"])
         if code == 401 || code == 403 { throw SchoolCardError.login }
+        if code == 1, ["msg", "message", "m"].contains(where: { text(root[$0])?.contains("未授权") == true }) {
+            throw SchoolCardError.authorization
+        }
         guard code == 200, let object = root["data"] as? [String: Any] else { throw SchoolCardError.format }
         return object
     }
@@ -210,11 +215,47 @@ enum SchoolCardProtocol {
         return raw
     }
 
-    static func resultToken(_ url: URL) -> String? {
-        guard isResult(url), let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
-              !items.contains(where: { $0.name == "ticket" }) else { return nil }
-        let auth = items.filter { $0.name == "synjones-auth" }
-        return auth.count == 1 ? token(auth[0].value) : nil
+    enum LoginResult: Equatable {
+        case token(String), ticket(String), rejected
+    }
+
+    static func loginResult(_ url: URL) -> LoginResult? {
+        guard isResult(url), let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let items = parts.queryItems else { return nil }
+        let credentials = items.filter { $0.name == "synjones-auth" || $0.name == "ticket" }
+        let visitors = items.filter { $0.name == "visitor" }
+        if visitors.count > 1 || visitors.first?.value == "1" { return .rejected }
+        guard !credentials.isEmpty else { return nil }
+        guard credentials.count == 1, parts.fragment == nil else { return .rejected }
+        let credential = credentials[0]
+        if credential.name == "synjones-auth", let value = token(credential.value) { return .token(value) }
+        let names = items.filter { $0.name == "name" }.map(\.value)
+        if credential.name == "ticket", ["/plat", "/plat/"].contains(parts.percentEncodedPath),
+           names == ["loginTransit"], let ticket = credential.value,
+           (1...16384).contains(ticket.utf8.count), ticket.utf8.allSatisfy({ (33...126).contains($0) }) {
+            return .ticket(ticket)
+        }
+        return .rejected
+    }
+
+    static func secureCASCallback(_ url: URL) -> URL? {
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme == "http", parts.host == host, parts.port == nil || parts.port == 80,
+              parts.user == nil, parts.password == nil, parts.fragment == nil,
+              parts.percentEncodedPath == "/berserker-auth/cas/login/wislearn" else { return nil }
+        parts.scheme = "https"
+        parts.port = nil
+        return parts.url
+    }
+
+    static func exchangedToken(_ data: Data) throws -> String {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw SchoolCardError.format
+        }
+        guard root["error"] == nil, let value = token(root["access_token"] as? String) else {
+            throw SchoolCardError.authorization
+        }
+        return value
     }
 
     struct RechargeConfig {

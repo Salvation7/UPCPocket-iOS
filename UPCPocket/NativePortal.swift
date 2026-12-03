@@ -17,7 +17,8 @@ enum PortalData {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? Object,
               let code = Int(string(root["e"])) else { throw CampusOnlineFailure.changed }
         if [10042, 100421, 30000].contains(code) { throw CampusOnlineFailure.login }
-        guard code == 0, let body = root["d"] as? Object else { throw CampusOnlineFailure.unavailable }
+        guard code == 0 else { throw CampusOnlineFailure.unavailable }
+        guard let body = root["d"] as? Object else { throw CampusOnlineFailure.changed }
         return body
     }
     static func string(_ raw: Any?) -> String {
@@ -162,11 +163,9 @@ struct NativePortalView: View {
     }
 
     static func verify(_ candidate: CampusReadSession) async throws {
-        let data = try await candidate.read("/site/message/count")
-        let body = try PortalData.payload(data)
-        guard let count = Int(PortalData.string(body["num"])), count >= 0 else {
-            throw CampusOnlineFailure.changed
-        }
+        let data = try await candidate.read("/site/message/count", referer: CampusServiceEntry.portalIndex)
+        // This endpoint requires a session. Its success envelope is sufficient even when there is no unread count.
+        _ = try PortalData.payload(data)
     }
     private func rowLabel(_ row: PortalRow) -> some View {
         VStack(alignment: .leading, spacing: 4) {

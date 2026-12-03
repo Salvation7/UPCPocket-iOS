@@ -67,9 +67,9 @@ struct SchoolCardView: View {
             CardPortalSheet(mode: mode, websiteData: store.websiteData, amount: checkoutAmount,
                             onOrder: { [checkout = store.pending?.attempt] url in
                                 mode == .recharge && store.recordOrder(url, checkout: checkout)
-                            }, onPaymentOpened: { leftForPayment = true }) { token in
+                            }, onPaymentOpened: { leftForPayment = true }) { result in
                 sheet = nil
-                store.login(token, section: section, month: monthly ? month : nil)
+                store.login(result, section: section, month: monthly ? month : nil)
             }
             .onDisappear { if mode == .recharge { store.checkOrder() } }
         }
@@ -242,19 +242,20 @@ struct SchoolCardView: View {
 }
 
 struct SchoolCardAccountSignIn: View {
-    let onToken: (String) -> Void
+    let onLoginResult: (SchoolCardProtocol.LoginResult) -> Void
 
     var body: some View {
         CardPortalSheet(mode: .login, websiteData: SchoolCardStore.shared.websiteData, amount: nil,
-                        onOrder: { _ in false }, onPaymentOpened: {}, onToken: onToken)
+                        onOrder: { _ in false }, onPaymentOpened: {}, onLoginResult: onLoginResult)
     }
 }
 
 @MainActor
 enum SchoolCardWebSession {
-    static func token(in view: WKWebView, url: URL, website: WKWebsiteDataStore) async -> String? {
+    static func loginResult(in view: WKWebView, url: URL,
+                            website: WKWebsiteDataStore) async -> SchoolCardProtocol.LoginResult? {
+        if let result = SchoolCardProtocol.loginResult(url) { return result }
         guard SchoolCardProtocol.isResult(url), view.url == url else { return nil }
-        if let token = SchoolCardProtocol.resultToken(url) { return token }
 
         let script = """
         (() => {
@@ -267,7 +268,7 @@ enum SchoolCardWebSession {
         """
         let result = try? await view.evaluateJavaScript(script, in: nil, contentWorld: .defaultClient)
         guard view.url == url else { return nil }
-        if let value = result as? String, let token = SchoolCardProtocol.token(value) { return token }
+        if let value = result as? String, let token = SchoolCardProtocol.token(value) { return .token(token) }
 
         let cookies = await website.httpCookieStore.allCookies()
         let business = cookies.filter {
@@ -275,7 +276,7 @@ enum SchoolCardWebSession {
                 .contains($0.domain.lowercased()) && ($0.expiresDate ?? .distantFuture) > Date()
         }
         guard view.url == url, business.count == 1 else { return nil }
-        return SchoolCardProtocol.token(business[0].value)
+        return SchoolCardProtocol.token(business[0].value).map(SchoolCardProtocol.LoginResult.token)
     }
 }
 
@@ -285,7 +286,7 @@ private struct CardPortalSheet: View {
     let amount: Int64?
     let onOrder: (URL) -> Bool
     let onPaymentOpened: () -> Void
-    let onToken: (String) -> Void
+    let onLoginResult: (SchoolCardProtocol.LoginResult) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @State private var error: String?
@@ -335,7 +336,8 @@ private struct CardPortalSheet: View {
                 } else {
                     CardWebView(mode: mode, websiteData: websiteData, amount: amount, fillAttempt: fillAttempt, openCheckout: openCheckout,
                                 onOrder: onOrder, readAttempt: readAttempt, host: $host, loading: $loading,
-                                error: $error, diagnostic: $diagnostic, notice: $notice, onToken: onToken, onPayment: receivePayment)
+                                error: $error, diagnostic: $diagnostic, notice: $notice,
+                                onLoginResult: onLoginResult, onPayment: receivePayment)
                     .overlay { if loading { ProgressView().padding().background(.regularMaterial, in: Capsule()).allowsHitTesting(false) } }
                 }
                 if mode == .recharge, let amount {
@@ -367,7 +369,7 @@ private struct CardPortalSheet: View {
                 if mode == .login {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("完成登录") { readAttempt += 1 }
-                            .disabled(error != nil || host != SchoolCardProtocol.host)
+                            .disabled(error != nil || loading)
                     }
                 }
             }
@@ -413,7 +415,7 @@ private struct CardWebView: UIViewRepresentable {
     @Binding var error: String?
     @Binding var diagnostic: String?
     @Binding var notice: String?
-    let onToken: (String) -> Void
+    let onLoginResult: (SchoolCardProtocol.LoginResult) -> Void
     let onPayment: ((url: URL, schoolOrder: URL)?) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
@@ -578,14 +580,18 @@ private struct CardWebView: UIViewRepresentable {
         func finish(_ view: WKWebView, manual: Bool) async {
             guard !ended, parent.mode == .login, browser?.activeWebView === view else { return }
             if let url = view.url,
-               let token = await SchoolCardWebSession.token(in: view, url: url, website: parent.websiteData),
-               !ended, browser?.activeWebView === view, view.url == url,
-               parent.websiteData === CampusIdentity.website {
-                ended = true
-                parent.onToken(token)
+               let result = await SchoolCardWebSession.loginResult(in: view, url: url, website: parent.websiteData),
+               browser?.activeWebView === view, view.url == url {
+                completeLogin(result)
                 return
             }
             if manual && !ended { parent.notice = "请先完成学校认证。如果网页已显示个人信息，可使用「打开校方校园卡页面」核对。" }
+        }
+
+        private func completeLogin(_ result: SchoolCardProtocol.LoginResult) {
+            guard !ended, parent.websiteData === CampusIdentity.website else { return }
+            ended = true
+            parent.onLoginResult(result)
         }
 
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
@@ -613,17 +619,37 @@ private struct CardWebView: UIViewRepresentable {
 
         func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
-            guard let url = requestURL(from: action, getter: #selector(getter: WKNavigationAction.request)) else {
+            guard let request = request(from: action, getter: #selector(getter: WKNavigationAction.request)),
+                  let url = request.url else {
                 decisionHandler(.allow)
                 return
             }
             let main = action.targetFrame?.isMainFrame == true
             let topLevel = main || action.targetFrame == nil
             let origin = action.sourceFrame.securityOrigin
-            let sourceRequest = requestURL(from: action.sourceFrame, getter: #selector(getter: WKFrameInfo.request))
+            let sourceURL = self.request(from: action.sourceFrame, getter: #selector(getter: WKFrameInfo.request))?.url
             let sourceHost = origin.protocol == "https" && (origin.port == 0 || origin.port == 443)
-                ? origin.host.lowercased() : sourceRequest.flatMap(SchoolCardProtocol.secureHost)
+                ? origin.host.lowercased() : sourceURL.flatMap(SchoolCardProtocol.secureHost)
             let fromCashier = sourceHost == SchoolCardProtocol.cashierHost
+            if parent.mode == .login, topLevel, browser?.activeWebView === view {
+                let isGET = request.httpMethod == "GET"
+                if isGET, let secureURL = SchoolCardProtocol.secureCASCallback(url) {
+                    decisionHandler(.cancel)
+                    view.load(URLRequest(url: secureURL, timeoutInterval: 30))
+                    return
+                }
+                if url.scheme?.lowercased() == "http" {
+                    decisionHandler(.cancel)
+                    report("登录跳转未能建立安全连接，请重新打开校园卡登录。", stage: "HTTP 登录跳转", url: url)
+                    return
+                }
+                if isGET, let result = SchoolCardProtocol.loginResult(url) {
+                    // Stop before the school frontend can consume the same one-time ticket.
+                    decisionHandler(.cancel)
+                    Task { @MainActor [weak self] in self?.completeLogin(result) }
+                    return
+                }
+            }
             if url.scheme?.lowercased() == "weixin" {
                 decisionHandler(.cancel)
                 guard !ended, parent.mode != .login, topLevel, action.sourceFrame.isMainFrame,
@@ -657,10 +683,9 @@ private struct CardWebView: UIViewRepresentable {
             decisionHandler(.allow)
         }
 
-        private func requestURL(from object: NSObject?, getter: Selector) -> URL? {
+        private func request(from object: NSObject?, getter: Selector) -> NSURLRequest? {
             // Older WebKit can return nil even though the Swift request property is nonoptional.
-            let request = object?.perform(getter)?.takeUnretainedValue() as? NSURLRequest
-            return request?.url
+            object?.perform(getter)?.takeUnretainedValue() as? NSURLRequest
         }
 
         func show(_ view: WKWebView) {

@@ -103,6 +103,7 @@ enum CampusServiceEntry {
     static let portal = URL(string: "https://portal.upc.edu.cn/")!
     static let forms = URL(string: "https://service.upc.edu.cn/v2/site/login")!
     static let portalLogin = URL(string: "https://cas.upc.edu.cn/cas/login?service=https%3A%2F%2Fservice.upc.edu.cn%2Fsite%2Flogin%2Fcas-login%3Fredirect_url%3Dhttps%253A%252F%252Fservice.upc.edu.cn%252Fv2%252Fsite%252Findex&from=wap&noAutoRedirect=1")!
+    static let portalIndex = URL(string: "https://service.upc.edu.cn/v2/site/index")!
     static let academicLogin = URL(string: "https://jwxt.upc.edu.cn/sso.jsp")!
     static let shiguang = URL(string: "https://cas.upc.edu.cn/cas/login?service=http%3A%2F%2Fdekt.upc.edu.cn%2Fcaslogin.jsp")!
     static let shiguangList = URL(string: "https://dekt.upc.edu.cn/actvMng/actvMngFront!jumpActvCampListPageForWeb.action?page=1&oper=1")!
@@ -126,6 +127,13 @@ enum CampusServiceEntry {
         httpsHost(url) == "cas.upc.edu.cn" && url.path == "/cas/login"
     }
 
+    static func isLoginRedirect(_ url: URL, serviceHost: String) -> Bool {
+        if isCASLogin(url) { return true }
+        guard httpsHost(url) == serviceHost else { return false }
+        if serviceHost == "service.upc.edu.cn", url.path == "/api/login/main" { return true }
+        return ["/v2/site/login", "/login.jsp"].contains(url.path)
+    }
+
     // The registered CAS service uses HTTP. Deliver its ticket to the same endpoint over TLS.
     static func secureShiguangCallback(_ url: URL) -> URL? {
         guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
@@ -146,6 +154,7 @@ final class CampusSilentSignIn: NSObject, WKNavigationDelegate {
     private let web: WKWebView
     private let host: String
     private var finished: (url: URL, time: ContinuousClock.Instant)?
+    private var cardResult: URL?
     private var failure: CampusOnlineFailure?
 
     private init(website: WKWebsiteDataStore, host: String) {
@@ -167,6 +176,13 @@ final class CampusSilentSignIn: NSObject, WKNavigationDelegate {
             try Task.checkCancellation()
             guard website === CampusIdentity.website else { throw CancellationError() }
             if let failure = attempt.failure { throw failure }
+            if let url = attempt.cardResult {
+                guard let result = await value(attempt.web, url), website === CampusIdentity.website else {
+                    throw CampusOnlineFailure.login
+                }
+                try Task.checkCancellation()
+                return result
+            }
             if let finished = attempt.finished, attempt.web.url == finished.url, !attempt.web.isLoading {
                 if CampusServiceEntry.isCASLogin(finished.url), finished.time.duration(to: .now) > .seconds(2) {
                     throw CampusOnlineFailure.login
@@ -197,6 +213,18 @@ final class CampusSilentSignIn: NSObject, WKNavigationDelegate {
             decisionHandler(.cancel)
             webView.load(URLRequest(url: secureURL, timeoutInterval: 12))
             return
+        }
+        if host == SchoolCardProtocol.host, action.request.httpMethod == "GET" {
+            if let secureURL = SchoolCardProtocol.secureCASCallback(url) {
+                decisionHandler(.cancel)
+                webView.load(URLRequest(url: secureURL, timeoutInterval: 12))
+                return
+            }
+            if SchoolCardProtocol.loginResult(url) != nil {
+                cardResult = url
+                decisionHandler(.cancel)
+                return
+            }
         }
         guard let destination = CampusServiceEntry.httpsHost(url), [host, "cas.upc.edu.cn"].contains(destination) else {
             failure = .unavailable
@@ -394,8 +422,12 @@ final class CampusReadSession: ObservableObject {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 22)
         let matches = cookies.filter { $0.matches(path) }.sorted { $0.path.count > $1.path.count }
         if !matches.isEmpty { request.setValue(matches.map { "\($0.name)=\($0.value)" }.joined(separator: "; "), forHTTPHeaderField: "Cookie") }
-        request.setValue(host == "service.upc.edu.cn" ? "application/json" : "application/json,text/html;q=0.9,*/*;q=0.5",
-                         forHTTPHeaderField: "Accept")
+        let accept = if host == "service.upc.edu.cn" {
+            referer == nil ? "application/json" : "application/json, text/plain, */*"
+        } else {
+            "application/json,text/html;q=0.9,*/*;q=0.5"
+        }
+        request.setValue(accept, forHTTPHeaderField: "Accept")
         request.setValue("zh-CN,zh;q=0.9", forHTTPHeaderField: "Accept-Language")
         if let referer {
             request.setValue(referer.absoluteString, forHTTPHeaderField: "Referer")
@@ -421,8 +453,7 @@ final class CampusReadSession: ObservableObject {
         case 300..<400:
             if let location = result.value(forHTTPHeaderField: "Location"),
                let redirect = URL(string: location, relativeTo: url)?.absoluteURL,
-               CampusServiceEntry.isCASLogin(redirect) ||
-                   (CampusServiceEntry.httpsHost(redirect) == host && ["/v2/site/login", "/login.jsp"].contains(redirect.path)) {
+               CampusServiceEntry.isLoginRedirect(redirect, serviceHost: host) {
                 throw CampusOnlineFailure.login
             }
             throw CampusOnlineFailure.unavailable
@@ -486,8 +517,13 @@ struct CampusServiceSignIn: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(attempt == nil ? "完成登录" : "正在验证") { attempt = UUID() }
-                        .disabled(!isBusinessPage || attempt != nil)
+                    Button(attempt == nil ? "完成登录" : "正在验证") {
+                        guard isBusinessPage else {
+                            message = "请先按下方校方页面的提示完成登录，再点「完成登录」。"
+                            return
+                        }
+                        attempt = UUID()
+                    }.disabled(loading || attempt != nil)
                 }
                 ToolbarItem(placement: .bottomBar) {
                     Button("重新加载", systemImage: "arrow.clockwise") {
@@ -502,6 +538,7 @@ struct CampusServiceSignIn: View {
         }
         .task(id: attempt) {
             guard attempt != nil else { return }
+            message = nil
             defer { if !Task.isCancelled { attempt = nil } }
             let values = await store.httpCookieStore.allCookies()
             do {

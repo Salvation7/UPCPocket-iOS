@@ -82,6 +82,10 @@ struct SchoolAccountSettings: View {
                 ForEach(Connection.allCases) { service in
                     connectionRow(service)
                         .accessibilityIdentifier("school-account.connection.\(service)")
+                    if service == .card && !card.authenticated {
+                        if card.busy { ProgressView("正在验证校园卡登录") }
+                        else if let message = card.message { Text(message).font(.footnote).foregroundStyle(.secondary) }
+                    }
                 }
             }
             Button("退出或切换学校账号", role:.destructive) { confirm = true }.disabled(clearing)
@@ -114,8 +118,8 @@ struct SchoolAccountSettings: View {
                 CampusServiceSignIn(session: shiguangSession, entry: CampusServiceEntry.shiguang,
                                     verify: NativeShiguangView.verify, shouldVerify: NativeShiguangView.isBusinessPage)
             case .card:
-                SchoolCardAccountSignIn { token in
-                    card.login(token, section: .balance, month: nil)
+                SchoolCardAccountSignIn { result in
+                    card.login(result, section: .balance, month: nil)
                     connection = nil
                 }
             }
