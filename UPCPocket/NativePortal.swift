@@ -109,8 +109,10 @@ struct NativePortalView: View {
             if panel == .catalog {
                 TextField("搜索事项或部门", text: $keyword).accessibilityIdentifier("portal.search")
             }
-            if busy { ProgressView("正在读取事项") }
-            if let error { Text(error).foregroundStyle(.secondary) }
+            if busy || session.reconnecting { ProgressView("正在读取事项") }
+            if let error = error ?? (panel == .catalog ? nil : session.reconnectMessage) {
+                Text(error).foregroundStyle(.secondary)
+            }
             ForEach(rows.filter { panel != .catalog || keyword.isEmpty || ($0.title + $0.note).localizedCaseInsensitiveContains(keyword) }) { row in
                 if row.serviceID != nil {
                     Button { selected = row } label: { rowLabel(row) }
@@ -127,17 +129,21 @@ struct NativePortalView: View {
                 }.buttonStyle(.borderless)
             }
             if session.loggedIn {
-                Button("退出 e 站通", role: .destructive) { selected = nil; rows = []; session.end() }
+                Button("退出 e 站通", role: .destructive) { selected = nil; rows = []; session.disconnect() }
             } else {
-                Button("登录 e 站通") { signIn = true }
+                Button("登录 e 站通") { signIn = true }.disabled(session.reconnecting)
             }
-            Button("刷新") { refreshID = UUID() }
+            Button("刷新") { session.retrySchoolLogin(); refreshID = UUID() }.disabled(session.reconnecting)
             Button { official = true } label: { Label("从数字石大打开 e 站通", systemImage: "arrow.up.forward.app") }
         }
         .navigationTitle("e 站通").navigationBarTitleDisplayMode(.inline)
         .onChange(of: panel) { _, _ in page = 1; rows = []; total = 0 }
         .task(id: selection) {
-            await session.restore(verify: Self.verify)
+            if panel == .catalog {
+                await session.restore(verify: Self.verify)
+            } else {
+                await session.reuseSchoolLogin(entry: CampusServiceEntry.portalLogin, verify: Self.verify, shouldVerify: Self.isBusinessPage)
+            }
             if !Task.isCancelled { await load() }
         }
         .sheet(isPresented: $signIn) {
@@ -146,19 +152,19 @@ struct NativePortalView: View {
         .sheet(isPresented: $official) { CampusSchoolPage(entry: CampusServiceEntry.portal, title: "数字石大") }
         .sheet(item: $selected) { row in NavigationStack { PortalGuide(session: session, item: row) } }
     }
-    static func schoolSignIn(skip: (() -> Void)? = nil) -> CampusServiceSignIn {
-        CampusServiceSignIn(session: .portal, entry: CampusServiceEntry.portal, verify: Self.verify,
-                            automaticallyVerify: true, skip: skip,
-                            entryInstruction: "在数字石大打开「e站通」以关联学校账号。")
+    static func schoolSignIn() -> CampusServiceSignIn {
+        CampusServiceSignIn(session: .portal, entry: CampusServiceEntry.portalLogin, verify: Self.verify,
+                           shouldVerify: Self.isBusinessPage)
+    }
+
+    private static func isBusinessPage(_ url: URL) -> Bool {
+        url.path == "/v2/site/index" || url.path == "/v2/site/index/"
     }
 
     static func verify(_ candidate: CampusReadSession) async throws {
-        let data = try await candidate.read("/site/my-task/todo", query: [
-            .init(name: "p", value: "1"), .init(name: "page_size", value: "1"), .init(name: "status", value: "1")
-        ])
+        let data = try await candidate.read("/site/message/count")
         let body = try PortalData.payload(data)
-        let rows = try PortalData.list(body, panel: .todos)
-        guard let count = Int(PortalData.string(body["total"])), count >= rows.count, rows.count <= 1 else {
+        guard let count = Int(PortalData.string(body["num"])), count >= 0 else {
             throw CampusOnlineFailure.changed
         }
     }

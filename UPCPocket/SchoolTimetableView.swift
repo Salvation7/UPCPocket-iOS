@@ -43,6 +43,7 @@ struct TimetableTodaySummary: View {
 struct SchoolTimetableView: View {
     @EnvironmentObject private var tasks: PocketTaskStore
     @AppStorage("pocket.todoPlacement") private var placement = "课表"
+    @ObservedObject private var school = CampusIdentity.shared
     @ObservedObject var store: SchoolTimetableStore
     @State private var detail: SchoolClassMeeting?
     @State private var confirmLogout = false
@@ -126,6 +127,7 @@ struct SchoolTimetableView: View {
                             .font(.subheadline).foregroundStyle(.secondary)
                         Button("登录学校课表") { store.beginLogin() }
                             .buttonStyle(.borderedProminent).accessibilityIdentifier("timetable.connect")
+                            .disabled(store.busy)
                     }
                     .padding(18).frame(maxWidth: .infinity, alignment: .leading).campusCard()
                 }
@@ -166,6 +168,8 @@ struct SchoolTimetableView: View {
             Button("取消", role: .cancel) {}
         }
         .onChange(of: store.cache?.sessionID) { _, _ in detail = nil }
+        .onChange(of: store.authenticated) { _, active in if !active { store.reuseSchoolLogin() } }
+        .task(id: school.login) { store.reuseSchoolLogin() }
     }
 
     private func meetingButton(_ item: SchoolClassMeeting) -> some View {
@@ -281,8 +285,10 @@ struct TimetableLoginSheet: View {
     }
 
     private func verify() {
-        website.httpCookieStore.getAllCookies { cookies in
-            Task { @MainActor in store.verify(cookies, login: id) }
+        let website = self.website
+        Task { @MainActor in
+            let cookies = await website.httpCookieStore.allCookies()
+            store.verify(cookies, login: id, website: website)
         }
     }
 }

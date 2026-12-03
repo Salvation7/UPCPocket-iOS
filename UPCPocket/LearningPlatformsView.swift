@@ -233,7 +233,7 @@ fileprivate enum CampusServiceCategory: String, CaseIterable, Identifiable {
 
 enum CampusService: String, CaseIterable, Identifiable {
     static let initialPins = "electricity,classrooms,library,secondClassroom"
-    case learning, classrooms, library
+    case learning, classrooms, library, grades
     case electricity, campusCardBalance, campusCardTopUp, campusCardTransactions
     case campusMap, directory, secondClassroom, servicePortal
     case campusWeb, sports, swimming
@@ -247,6 +247,7 @@ enum CampusService: String, CaseIterable, Identifiable {
         case .learning: "学习平台"
         case .classrooms: "空闲教室"
         case .library: "图书馆"
+        case .grades: "成绩与学分"
         case .electricity: "电费"
         case .campusCardBalance: "校园卡余额"
         case .campusCardTopUp: "校园卡充值"
@@ -266,6 +267,7 @@ enum CampusService: String, CaseIterable, Identifiable {
         case .learning: "课程平台 · 网页登录"
         case .classrooms: "按校区、教学楼和节次查询"
         case .library: "座位预约与图书馆官网"
+        case .grades: "按学期查询课程成绩与学分"
         case .electricity: "唐岛湾 / 古镇口"
         case .campusCardBalance: "学校校园卡服务"
         case .campusCardTopUp: "本人校园卡 · 微信充值"
@@ -285,6 +287,7 @@ enum CampusService: String, CaseIterable, Identifiable {
         case .learning: "graduationcap"
         case .classrooms: "door.left.hand.open"
         case .library: "book.fill"
+        case .grades: "list.bullet.clipboard"
         case .electricity: "bolt.fill"
         case .campusCardBalance: "wallet.bifold"
         case .campusCardTopUp: "creditcard.fill"
@@ -299,7 +302,7 @@ enum CampusService: String, CaseIterable, Identifiable {
 
     fileprivate var category: CampusServiceCategory {
         switch self {
-        case .learning, .classrooms, .library: .study
+        case .learning, .classrooms, .library, .grades: .study
         case .electricity, .sports, .swimming, .campusCardBalance, .campusCardTopUp, .campusCardTransactions: .life
         case .campusMap, .directory, .secondClassroom, .servicePortal: .growth
         case .campusWeb: .official
@@ -327,6 +330,7 @@ enum CampusService: String, CaseIterable, Identifiable {
             CampusWebPagesView(title: title, description: nil, pages: CampusWebPage.catalog)
         case .classrooms: NativeClassroomView()
         case .library: NativeLibrarySeatsView()
+        case .grades: SchoolGradesView()
         case .electricity: NativePowerView()
         case .campusMap: CampusMapView()
         case .campusCardTopUp: SchoolCardView(section: .recharge)
@@ -399,7 +403,7 @@ struct CampusWebPageRow: View {
     var body: some View {
         if let url = URL(string: page.address) {
             HStack(spacing: 0) {
-                CampusBrowserLink(url: url) {
+                CampusBrowserLink(url: url, schoolPageTitle: page.title) {
                     CampusServiceRowLabel(title: page.title, summary: page.summary, systemImage: page.systemImage)
                 }
                 .buttonStyle(.plain)
@@ -434,7 +438,7 @@ struct CampusWebPage: Identifiable {
     static let librarySeats = Self(title: "图书馆座位系统", summary: "学校登录", systemImage: "book.fill", address: "https://libspace.upc.edu.cn/libseat/")
     static let libraryHome = Self(title: "图书馆官网", summary: "馆藏与读者服务", systemImage: "books.vertical", address: "https://library.upc.edu.cn/")
     static let calendar = Self(title: "校历", summary: "教务处学年安排", systemImage: "calendar", address: "https://jwc.upc.edu.cn/603/list.htm")
-    static let academic = Self(title: "教务系统", summary: "学校登录", systemImage: "graduationcap", address: "https://jwxt.upc.edu.cn/jsxsd/framework/xsMainV.htmlx")
+    static let academic = Self(title: "教务系统", summary: "学校登录", systemImage: "graduationcap", address: CampusServiceEntry.academicLogin.absoluteString)
     static let digitalCampus = Self(title: "数字石大", summary: "学校门户", systemImage: "square.grid.3x3", address: "https://i.upc.edu.cn/")
     static let academicOffice = Self(title: "教务处官网", summary: "教务通知与办事指南", systemImage: "building.columns", address: "https://jwc.upc.edu.cn/")
     static let schools = Self(title: "学院官网", summary: "教学科研单位", systemImage: "globe", address: "https://www.upc.edu.cn/jxkydw.htm")

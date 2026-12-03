@@ -161,6 +161,12 @@ private struct CampusDashboard: View {
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("today-courses")
                 TimetableTodaySummary(store: timetable)
+                if !timetable.authenticated {
+                    NavigationLink {
+                        SchoolAccountSettings(timetable: timetable).toolbar(.visible, for: .navigationBar)
+                    } label: { Label("学校账号", systemImage: "person.crop.circle") }
+                        .accessibilityIdentifier("home-school-account")
+                }
                 Button("查看课表") { selectTab(.timetable) }
                     .buttonStyle(.plain)
                     .font(.subheadline.weight(.semibold))
@@ -297,7 +303,7 @@ private struct CampusDashboard: View {
             .padding(14)
             .campusCard()
         }
-        .task { card.restore(section: .balance, month: nil) }
+        .task { card.restore(section: .balance, month: nil, allowsSchoolLogin: false) }
     }
 
     private func campusCardAction(_ service: CampusService, title: String) -> some View {
