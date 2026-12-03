@@ -168,9 +168,7 @@ struct PocketTaskSummary: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            NavigationLink {
-                PocketTasksView(store: store).toolbar(.visible, for: .navigationBar)
-            } label: {
+            NavigationLink(value: PocketRoute.tasks) {
                 HStack {
                     Text("待办").font(.headline)
                     Spacer()

@@ -3,7 +3,6 @@ import SwiftUI
 struct CampusServicesView: View {
     @AppStorage("home.pinnedServices") private var pinned = CampusService.initialPins
     @Binding var learningPlatformsPinned: Bool
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var query = ""
     @State private var filter: CampusServiceCategory = .all
 
@@ -31,141 +30,41 @@ struct CampusServicesView: View {
     var body: some View {
         let services = matchedServices
         let pages = matchedWebPages
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                header
-                filters
-
-                if services.isEmpty && pages.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("没有匹配的服务")
-                            .font(.headline)
-                            .foregroundStyle(CampusColors.text)
-                        Text("换个关键词，或切回“全部”。")
-                            .font(.subheadline)
-                            .foregroundStyle(CampusColors.muted)
-                    }
-                    .padding(16)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .campusCard()
-                }
-
-                ForEach(CampusServiceCategory.allCases.dropFirst()) { category in
-                    let sectionServices = services.filter { $0.category == category }
-                    if !sectionServices.isEmpty {
-                        serviceSection(category.sectionTitle) {
-                            ForEach(sectionServices) { service in
-                                serviceRow(service)
-                            }
-                        }
-                    }
-                }
-                if !pages.isEmpty {
-                    serviceSection("校园官方网页") {
-                        ForEach(pages) { page in
-                            CampusWebPageRow(page: page)
-                                .campusCard()
-                        }
+        List {
+            if services.isEmpty && pages.isEmpty {
+                ContentUnavailableView.search(text: searchTerm)
+            }
+            ForEach(CampusServiceCategory.allCases.dropFirst()) { category in
+                let sectionServices = services.filter { $0.category == category }
+                if !sectionServices.isEmpty {
+                    Section(category.sectionTitle) {
+                        ForEach(sectionServices) { service in serviceRow(service) }
                     }
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 10)
-            .padding(.bottom, 20)
+            if !pages.isEmpty {
+                Section("校园官方网页") {
+                    ForEach(pages) { page in CampusWebPageRow(page: page) }
+                }
+            }
         }
-        .background(CampusColors.page)
+        .listStyle(.insetGrouped)
+        .navigationTitle("校园服务")
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索服务")
         .scrollDismissesKeyboard(.interactively)
-    }
-
-    private var header: some View {
-        let direction = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
-            : AnyLayout(HStackLayout(spacing: 10))
-        return direction {
-            Text("校园服务")
-                .font(.headline)
-                .foregroundStyle(CampusColors.text)
-                .accessibilityAddTraits(.isHeader)
-                .fixedSize(horizontal: true, vertical: false)
-
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(CampusColors.muted)
-                    .accessibilityHidden(true)
-                TextField("搜索服务", text: $query)
-                    .font(.subheadline)
-                    .foregroundStyle(CampusColors.text)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .submitLabel(.search)
-                    .accessibilityLabel("搜索服务")
-                    .accessibilityIdentifier("campus-services-search")
-                if !query.isEmpty {
-                    Button {
-                        query = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(CampusColors.muted)
-                            .frame(minWidth: 44, minHeight: 44)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Picker("服务分类", selection: $filter) {
+                        ForEach(CampusServiceCategory.allCases) { category in
+                            Text(category.rawValue).tag(category)
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("清空搜索")
+                } label: {
+                    Label("筛选服务", systemImage: filter == .all ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
                 }
+                .accessibilityValue(filter.rawValue)
             }
-            .padding(.horizontal, 12)
-            .frame(minHeight: 44)
-            .background(CampusColors.search, in: Capsule())
-        }
-    }
-
-    private var filters: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            filterRow([.all, .study, .life])
-            filterRow([.growth, .official])
-        }
-    }
-
-    private func filterRow(_ categories: [CampusServiceCategory]) -> some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                ForEach(categories) { category in
-                    Button {
-                        filter = category
-                    } label: {
-                        Text(category.rawValue)
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(CampusColors.muted)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 7)
-                            .background(filter == category ? CampusColors.badge : Color.clear, in: RoundedRectangle(cornerRadius: 12))
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 12)
-                                    .strokeBorder(filter == category ? Color.clear : CampusColors.border)
-                            }
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(filter == category ? .isSelected : [])
-                    .accessibilityIdentifier("campus-services-filter-\(category.rawValue)")
-                }
-            }
-        }
-        .scrollIndicators(.hidden)
-    }
-
-    private func serviceSection<Rows: View>(
-        _ title: String,
-        @ViewBuilder rows: () -> Rows
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(CampusColors.muted)
-                .accessibilityAddTraits(.isHeader)
-                .padding(.bottom, 2)
-            rows()
         }
     }
 
@@ -173,50 +72,32 @@ struct CampusServicesView: View {
         let saved = pinned.split(separator: ",").map(String.init)
         let isPinned = service == .learning ? learningPlatformsPinned : saved.contains(service.rawValue)
         return HStack(spacing: 2) {
-            NavigationLink {
-                service.destination(learningPlatformsPinned: $learningPlatformsPinned)
-            } label: {
-                HStack(spacing: 2) {
-                    CampusServiceRowLabel(title: service.title, summary: service.summary, systemImage: service.systemImage)
-                    if service != .learning {
-                        Image(systemName: "chevron.right")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(CampusColors.muted)
-                            .padding(.trailing, 14)
-                            .accessibilityHidden(true)
-                    }
-                }
-                .contentShape(Rectangle())
+            NavigationLink(value: PocketRoute.service(service)) {
+                CampusServiceRowLabel(title: service.title, summary: service.summary, systemImage: service.systemImage)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(service.title)
             .accessibilityHint(service.summary)
             .accessibilityIdentifier(service.accessibilityIdentifier)
 
-            Group {
-                Button {
-                    if service == .learning { learningPlatformsPinned.toggle() }
-                    else {
-                        var updated = saved.filter { $0 != service.rawValue }
-                        if !isPinned { updated.append(service.rawValue) }
-                        pinned = updated.joined(separator: ",")
-                    }
-                } label: {
-                    Image(systemName: isPinned ? "pin.fill" : "pin")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(isPinned ? CampusColors.accent : CampusColors.muted)
-                        .frame(width: 40, height: 40)
-                        .background(isPinned ? CampusColors.badge : Color.clear, in: Circle())
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
+            Button {
+                if service == .learning { learningPlatformsPinned.toggle() }
+                else {
+                    var updated = saved.filter { $0 != service.rawValue }
+                    if !isPinned { updated.append(service.rawValue) }
+                    pinned = updated.joined(separator: ",")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(isPinned ? "从首页移除" + service.title : "固定到首页" + service.title)
-                .accessibilityIdentifier("service-pin-" + service.accessibilityIdentifier)
-                .padding(.trailing, 4)
+            } label: {
+                Image(systemName: isPinned ? "pin.fill" : "pin")
+                    .foregroundStyle(isPinned ? CampusColors.accent : CampusColors.muted)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(isPinned ? "从首页移除" + service.title : "固定到首页" + service.title)
+            .accessibilityIdentifier("service-pin-" + service.accessibilityIdentifier)
         }
-        .campusCard()
     }
 }
 

@@ -351,7 +351,7 @@ private struct CardPortalSheet: View {
                 }
                 if payment != nil, error == nil {
                     Button("进入微信付款", systemImage: "arrow.up.right.square", action: openPayment)
-                        .buttonStyle(.borderedProminent)
+                        .campusActionStyle(prominent: true)
                         .padding(.vertical, 8)
                         .disabled(openingPayment)
                 }

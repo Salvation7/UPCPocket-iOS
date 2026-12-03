@@ -3,58 +3,58 @@ import UIKit
 
 struct ContentView: View {
     @AppStorage("services.learning-platforms.pinned") private var learningPlatformsPinned = false
-    @AppStorage("appearance.style") private var style = "轻量玻璃"
     @AppStorage("appearance.palette") private var palette = "蓝"
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @State private var tab: PocketTab = .home
-    @State private var routes: [PocketWidgetKind] = []
-    @State private var timetableGrid = false
     @AppStorage("appearance.mode") private var mode = "跟随系统"
+    @State private var tab: PocketTab = .home
+    @State private var paths: [PocketTab: [PocketRoute]] = [:]
+    @State private var timetableGrid = false
     @StateObject private var timetable = SchoolTimetableStore()
     @StateObject private var tasks = PocketTaskStore()
     @StateObject private var focus = PocketFocusStore()
 
     var body: some View {
-        NavigationStack(path: $routes) {
-            page
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(CampusColors.page.ignoresSafeArea())
-                .safeAreaInset(edge: .bottom, spacing: 0) { dock }
-                .toolbar(.hidden, for: .navigationBar)
-                .navigationDestination(for: PocketWidgetKind.self) { kind in
-                    switch kind {
-                    case .tasks: PocketTasksView(store: tasks).toolbar(.visible, for: .navigationBar)
-                    case .power: NativePowerView().toolbar(.visible, for: .navigationBar)
-                    case .balance: SchoolCardView().toolbar(.visible, for: .navigationBar)
-                    case .today, .week: SchoolTimetableView(store: timetable, grid: $timetableGrid).environmentObject(tasks)
-                    }
+        tabs
+            .tint(CampusColors.palette(palette))
+            .preferredColorScheme(mode == "深色" ? .dark : mode == "浅色" ? .light : nil)
+            .onReceive(timetable.$cache) { PocketWidgetBridge.publishTimetable($0) }
+            .onOpenURL(perform: openWidget)
+    }
+
+    @ViewBuilder private var tabs: some View {
+        if #available(iOS 18, *) {
+            TabView(selection: $tab) {
+                ForEach(PocketTab.allCases) { item in
+                    Tab(item.title, systemImage: item.symbol, value: item) { tabStack(item) }
+                        .accessibilityIdentifier(item.accessibilityID)
                 }
-        }
-        .tint(CampusColors.palette(palette))
-        .preferredColorScheme(mode == "深色" ? .dark : mode == "浅色" ? .light : nil)
-        .onReceive(timetable.$cache) { PocketWidgetBridge.publishTimetable($0) }
-        .onOpenURL { url in
-            guard let kind = PocketWidgetKind(url: url) else { return }
-            switch kind {
-            case .today:
-                routes = []
-                tab = .home
-            case .week:
-                routes = []
-                timetable.selectCurrentWeek()
-                timetableGrid = true
-                tab = .timetable
-            case .tasks, .power, .balance:
-                tab = .home
-                routes = [kind]
+            }
+        } else {
+            TabView(selection: $tab) {
+                ForEach(PocketTab.allCases) { item in
+                    tabStack(item)
+                        .tabItem { Label(item.title, systemImage: item.symbol) }
+                        .tag(item)
+                }
             }
         }
     }
 
-    @ViewBuilder private var page: some View {
-        switch tab {
+    private func tabStack(_ item: PocketTab) -> some View {
+        NavigationStack(path: Binding(
+            get: { paths[item, default: []] },
+            set: { paths[item] = $0 }
+        )) {
+            tabPage(item)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(CampusColors.page.ignoresSafeArea())
+                .navigationDestination(for: PocketRoute.self, destination: destination)
+        }
+    }
+
+    @ViewBuilder private func tabPage(_ item: PocketTab) -> some View {
+        switch item {
         case .home:
-            CampusDashboard(learningPlatformsPinned: $learningPlatformsPinned, timetable: timetable, tasks: tasks) { tab = $0 }
+            CampusDashboard(learningPlatformsPinned: learningPlatformsPinned, timetable: timetable, tasks: tasks) { tab = $0 }
         case .timetable:
             SchoolTimetableView(store: timetable, grid: $timetableGrid).environmentObject(tasks)
         case .services:
@@ -64,53 +64,38 @@ struct ContentView: View {
         }
     }
 
-    private var dock: some View {
-        let buttons = HStack(spacing: 0) {
-            ForEach(PocketTab.allCases) { item in
-                Button {
-                    tab = item
-                } label: {
-                    Image(systemName: item.symbol(selected: tab == item))
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(tab == item ? CampusColors.accent : CampusColors.muted)
-                        .frame(width: 42, height: 42)
-                        .background {
-                            if tab == item { Circle().fill(CampusColors.badge) }
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(item.title)
-                .accessibilityAddTraits(tab == item ? .isSelected : [])
-                .accessibilityIdentifier(item.accessibilityID)
-            }
-        }
-        .padding(4)
-
-        return dockSurface(for: buttons)
-            .frame(maxWidth: 580)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 6)
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("主导航")
-    }
-
-    @ViewBuilder
-    private func dockSurface(for content: some View) -> some View {
-        if reduceTransparency || style == "实色" {
-            content
-                .background(CampusColors.card, in: Capsule())
-                .overlay { Capsule().strokeBorder(CampusColors.border, lineWidth: 1) }
-        } else if #available(iOS 26, *) {
-            content.glassEffect(.regular, in: Capsule())
-        } else {
-            content
-                .background(.regularMaterial, in: Capsule())
-                .overlay { Capsule().strokeBorder(CampusColors.border, lineWidth: 1) }
-                .shadow(color: .black.opacity(0.10), radius: 10, y: 5)
+    @ViewBuilder private func destination(_ route: PocketRoute) -> some View {
+        switch route {
+        case .settings: PocketSettings(timetable: timetable)
+        case .schoolAccount: SchoolAccountSettings(timetable: timetable)
+        case .tasks: PocketTasksView(store: tasks)
+        case .service(let service): service.destination(learningPlatformsPinned: $learningPlatformsPinned)
         }
     }
+
+    private func openWidget(_ url: URL) {
+        guard let kind = PocketWidgetKind(url: url) else { return }
+        switch kind {
+        case .today: openHome()
+        case .week:
+            timetable.selectCurrentWeek()
+            timetableGrid = true
+            paths[.timetable] = []
+            tab = .timetable
+        case .tasks: openHome(.tasks)
+        case .power: openHome(.service(.electricity))
+        case .balance: openHome(.service(.campusCardBalance))
+        }
+    }
+
+    private func openHome(_ route: PocketRoute? = nil) {
+        paths[.home] = route.map { [$0] } ?? []
+        tab = .home
+    }
+}
+
+enum PocketRoute: Hashable {
+    case settings, schoolAccount, tasks, service(CampusService)
 }
 
 private enum PocketTab: String, CaseIterable, Identifiable {
@@ -131,12 +116,12 @@ private enum PocketTab: String, CaseIterable, Identifiable {
         self == .services ? "campus-services" : "\(rawValue)-tab"
     }
 
-    func symbol(selected: Bool) -> String {
+    var symbol: String {
         switch self {
-        case .home: selected ? "house.fill" : "house"
+        case .home: "house"
         case .timetable: "calendar"
-        case .services: "square.grid.3x3.fill"
-        case .focus: selected ? "timer" : "stopwatch"
+        case .services: "square.grid.2x2"
+        case .focus: "timer"
         }
     }
 }
@@ -145,7 +130,7 @@ private struct CampusDashboard: View {
     @AppStorage("home.webPins") private var webPins = ""
     @AppStorage("home.pinnedServices") private var pinned = CampusService.initialPins
     @ObservedObject private var card = SchoolCardStore.shared
-    @Binding var learningPlatformsPinned: Bool
+    let learningPlatformsPinned: Bool
     @ObservedObject var timetable: SchoolTimetableStore
     @ObservedObject var tasks: PocketTaskStore
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -153,7 +138,11 @@ private struct CampusDashboard: View {
 
     var body: some View {
         CampusPage {
-            header
+            TimelineView(.everyMinute) { context in
+                Text(verbatim: Self.campusDate.string(from: context.date))
+                    .font(.largeTitle.bold())
+                    .accessibilityAddTraits(.isHeader)
+            }
 
             VStack(alignment: .leading, spacing: 7) {
                 Text("今日课程")
@@ -162,17 +151,14 @@ private struct CampusDashboard: View {
                     .accessibilityIdentifier("today-courses")
                 TimetableTodaySummary(store: timetable)
                 if !timetable.authenticated {
-                    NavigationLink {
-                        SchoolAccountSettings(timetable: timetable).toolbar(.visible, for: .navigationBar)
-                    } label: { Label("学校账号", systemImage: "person.crop.circle") }
-                        .accessibilityIdentifier("home-school-account")
+                    NavigationLink(value: PocketRoute.schoolAccount) {
+                        Label("学校账号", systemImage: "person.crop.circle")
+                    }
+                    .accessibilityIdentifier("home-school-account")
                 }
-                Button("查看课表") { selectTab(.timetable) }
-                    .buttonStyle(.plain)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(CampusColors.accent)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
+                Button("查看课表", systemImage: "calendar") { selectTab(.timetable) }
+                    .campusActionStyle()
+                    .controlSize(.large)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(14)
@@ -182,32 +168,18 @@ private struct CampusDashboard: View {
             shortcuts
             campusCard
         }
-    }
-
-    private var header: some View {
-        HStack(alignment: .top, spacing: 14) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(verbatim: "UPC POCKET")
-                    .font(.caption.weight(.semibold))
-                    .tracking(1.3)
-                    .foregroundStyle(CampusColors.accent)
-                    .accessibilityIdentifier("home-brand")
-                TimelineView(.everyMinute) { context in
-                    Text(verbatim: Self.campusDate.string(from: context.date))
-                        .font(.title2.weight(.bold))
-                        .accessibilityAddTraits(.isHeader)
+        .navigationTitle("UPC Pocket")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Text("UPC Pocket").font(.headline).accessibilityIdentifier("home-brand")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink(value: PocketRoute.settings) {
+                    Label("设置", systemImage: "gearshape")
                 }
+                .accessibilityIdentifier("home-settings")
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            NavigationLink {
-                PocketSettings(timetable: timetable)
-            } label: {
-                CampusIconBadge(systemImage: "gearshape", diameter: 48)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("设置")
-            .accessibilityIdentifier("home-settings")
         }
     }
 
@@ -233,10 +205,7 @@ private struct CampusDashboard: View {
 
             LazyVGrid(columns: columns, spacing: 10) {
                 ForEach(homeServices) { service in
-                    NavigationLink {
-                        service.destination(learningPlatformsPinned: $learningPlatformsPinned)
-                            .toolbar(.visible, for: .navigationBar)
-                    } label: {
+                    NavigationLink(value: PocketRoute.service(service)) {
                         HStack(spacing: 8) {
                             CampusIconBadge(systemImage: service.systemImage, diameter: 32)
                             Text(service.title)
@@ -272,10 +241,7 @@ private struct CampusDashboard: View {
                 .accessibilityAddTraits(.isHeader)
 
             VStack(alignment: .leading, spacing: 12) {
-                NavigationLink {
-                    SchoolCardView()
-                        .toolbar(.visible, for: .navigationBar)
-                } label: {
+                NavigationLink(value: PocketRoute.service(.campusCardBalance)) {
                     HStack {
                         VStack(alignment: .leading, spacing: 5) {
                             Text(card.balance.map { SchoolCardProtocol.money($0.total) } ?? "查看本人余额").font(.headline).monospacedDigit()
@@ -299,6 +265,7 @@ private struct CampusDashboard: View {
                     campusCardAction(.campusCardTopUp, title: "充值")
                     campusCardAction(.campusCardTransactions, title: "交易流水")
                 }
+                .controlSize(.large)
             }
             .padding(14)
             .campusCard()
@@ -307,18 +274,11 @@ private struct CampusDashboard: View {
     }
 
     private func campusCardAction(_ service: CampusService, title: String) -> some View {
-        NavigationLink {
-            service.destination(learningPlatformsPinned: $learningPlatformsPinned)
-                .toolbar(.visible, for: .navigationBar)
-        } label: {
+        NavigationLink(value: PocketRoute.service(service)) {
             Label(title, systemImage: service.systemImage)
-                .font(.subheadline.weight(.semibold))
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .padding(.horizontal, 6)
-                .background(service == .campusCardTopUp ? CampusColors.badge : Color.clear, in: Capsule())
-                .overlay { Capsule().strokeBorder(CampusColors.border, lineWidth: 1) }
+                .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.plain)
+        .campusActionStyle(prominent: service == .campusCardTopUp)
     }
 
     private static let campusDate: DateFormatter = {
@@ -341,7 +301,6 @@ private struct CampusPage<Content: View>: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) { content }
-                .foregroundStyle(CampusColors.text)
                 .frame(maxWidth: 540)
                 .padding(.horizontal, 20)
                 .padding(.top, 10)
@@ -356,7 +315,6 @@ private struct PocketSettings: View {
     @ObservedObject var timetable: SchoolTimetableStore
     @AppStorage("pocket.preferredCampus") private var preferred = "唐岛湾"
     @AppStorage("pocket.todoPlacement") private var placement = "课表"
-    @AppStorage("appearance.style") private var style = "轻量玻璃"
     @AppStorage("appearance.palette") private var palette = "蓝"
     @AppStorage("appearance.mode") private var mode = "跟随系统"
     @AppStorage("step1.overlay-install-check") private var updateCheckEnabled = false
@@ -378,9 +336,6 @@ private struct PocketSettings: View {
                 }
             }
             Section("外观") {
-                Picker("界面风格", selection: $style) {
-                    ForEach(["轻量玻璃", "实色"], id: \.self) { Text($0).tag($0) }
-                }
                 Picker("配色", selection: $palette) {
                     ForEach(CampusColors.presets, id: \.self) { Text($0).tag($0) }
                 }
@@ -419,8 +374,6 @@ private struct PocketSettings: View {
                     .accessibilityIdentifier("update-check-toggle")
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(CampusColors.page.ignoresSafeArea())
         .navigationTitle("设置")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
@@ -428,11 +381,11 @@ private struct PocketSettings: View {
 }
 
 enum CampusColors {
-    static let page = adaptive(0xFAF8FF, 0x131419)
-    static let card = adaptive(0xF4F3FA, 0x1B1C21)
-    static let border = adaptive(0xD6D7DF, 0x34353D)
-    static let text = adaptive(0x191A20, 0xE5E3EC)
-    static let muted = adaptive(0x4A4B56, 0xC6C5D0)
+    static let page = Color(uiColor: .systemGroupedBackground)
+    static let card = Color(uiColor: .secondarySystemGroupedBackground)
+    static let border = Color(uiColor: .separator)
+    static let text = Color(uiColor: .label)
+    static let muted = Color(uiColor: .secondaryLabel)
     static let presets = ["蓝", "紫", "青", "绿", "琥珀", "玫红", "石墨"]
     static func palette(_ name: String) -> Color {
         switch name {
@@ -447,7 +400,6 @@ enum CampusColors {
     }
     static var accent: Color { palette(UserDefaults.standard.string(forKey: "appearance.palette") ?? "蓝") }
     static let badge = adaptive(0xDCE2F9, 0x3F465A)
-    static let search = adaptive(0xE8E7EF, 0x292B34)
 
     private static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
         Color(uiColor: UIColor { traits in
@@ -478,8 +430,17 @@ struct CampusIconBadge: View {
 
 extension View {
     func campusCard(cornerRadius: CGFloat = 20) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius)
-        return background(CampusColors.card, in: shape)
-            .overlay { shape.strokeBorder(CampusColors.border, lineWidth: 1) }
+        background(CampusColors.card, in: RoundedRectangle(cornerRadius: cornerRadius))
+    }
+
+    @ViewBuilder func campusActionStyle(prominent: Bool = false) -> some View {
+        if #available(iOS 26, *) {
+            if prominent { buttonStyle(.glassProminent) }
+            else { buttonStyle(.glass) }
+        } else if prominent {
+            buttonStyle(.borderedProminent)
+        } else {
+            buttonStyle(.bordered)
+        }
     }
 }

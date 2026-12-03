@@ -7,8 +7,9 @@ final class UPCPocketUITests: XCTestCase {
         app.launch()
 
         XCTAssertTrue(app.staticTexts["home-brand"].waitForExistence(timeout: 10))
-        for identifier in ["home-tab", "timetable-tab", "campus-services", "focus-tab"] {
-            XCTAssertTrue(app.buttons[identifier].firstMatch.exists, "Missing tab: \(identifier)")
+        for (identifier, title) in [("home-tab", "首页"), ("timetable-tab", "课表"),
+                                   ("campus-services", "服务"), ("focus-tab", "专注")] {
+            XCTAssertTrue(tabButton(identifier, title: title, in: app).waitForExistence(timeout: 5), "Missing tab: \(title)")
         }
 
         let homeScreenshot = XCTAttachment(screenshot: app.screenshot())
@@ -156,7 +157,7 @@ final class UPCPocketUITests: XCTestCase {
             ("tasks", app.navigationBars["待办"]),
             ("today", app.staticTexts["today-courses"]),
             ("balance", app.navigationBars["校园卡余额"]),
-            ("week", app.buttons["timetable-tab"]),
+            ("week", tabButton("timetable-tab", title: "课表", in: app)),
             ("power", app.navigationBars["宿舍电费"])
         ]
         for (kind, destination) in destinations {
@@ -210,9 +211,9 @@ final class UPCPocketUITests: XCTestCase {
     func testSchoolServiceEntryPoints() {
         let app = XCUIApplication()
         app.launch()
-        guard tapNavigation(app.buttons["timetable-tab"].firstMatch) else { return }
+        guard tapNavigation(tabButton("timetable-tab", title: "课表", in: app)) else { return }
         XCTAssertTrue(app.buttons["timetable.connect"].firstMatch.waitForExistence(timeout: 5))
-        guard tapNavigation(app.buttons["home-tab"].firstMatch) else { return }
+        guard tapNavigation(tabButton("home-tab", title: "首页", in: app)) else { return }
         let card = app.buttons["home-card-balance"].firstMatch
         XCTAssertTrue(reveal(card, in: app))
         guard tapNavigation(card) else { return }
@@ -301,11 +302,11 @@ final class UPCPocketUITests: XCTestCase {
 
         app.terminate()
         app.launch()
-        guard tapNavigation(app.buttons["focus-tab"].firstMatch),
+        guard tapNavigation(tabButton("focus-tab", title: "专注", in: app)),
               tapNavigation(app.buttons["focus.start"].firstMatch) else { return }
         app.terminate()
         app.launch()
-        guard tapNavigation(app.buttons["focus-tab"].firstMatch),
+        guard tapNavigation(tabButton("focus-tab", title: "专注", in: app)),
               tapNavigation(app.buttons["focus.pause"].firstMatch) else { return }
         XCTAssertTrue(app.buttons["focus.start"].firstMatch.waitForExistence(timeout: 5))
     }
@@ -321,10 +322,14 @@ final class UPCPocketUITests: XCTestCase {
     }
 
     @MainActor
+    private func tabButton(_ identifier: String, title: String, in app: XCUIApplication) -> XCUIElement {
+        app.tabBars.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", identifier, title)).firstMatch
+    }
+
+    @MainActor
     private func openServices(in app: XCUIApplication) -> Bool {
-        guard tapNavigation(app.buttons["campus-services"].firstMatch) else { return false }
-        let search = app.descendants(matching: .any)
-            .matching(identifier: "campus-services-search").firstMatch
+        guard tapNavigation(tabButton("campus-services", title: "服务", in: app)) else { return false }
+        let search = app.searchFields["搜索服务"].firstMatch
         guard search.waitForExistence(timeout: 5) else {
             XCTFail("The campus services search field is missing")
             return false

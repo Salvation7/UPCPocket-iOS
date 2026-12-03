@@ -372,7 +372,7 @@ struct CampusMapView: View {
                 }.pickerStyle(.segmented)
                 .onChange(of: mode) { _, _ in clearRoute() }
                 Button("规划路线") { calculate() }
-                    .buttonStyle(.borderedProminent).disabled(destination == nil || origin == nil || computing)
+                    .campusActionStyle(prominent: true).disabled(destination == nil || origin == nil || computing)
                     .accessibilityIdentifier("campus-map-plan")
             }
         }
