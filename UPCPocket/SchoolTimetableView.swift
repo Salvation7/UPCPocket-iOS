@@ -52,19 +52,6 @@ struct SchoolTimetableView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                HStack {
-                    Text("课表").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                    Spacer()
-                    if store.authenticated {
-                        Menu {
-                            Button("刷新课表", systemImage: "arrow.clockwise") { store.refresh() }
-                            Button("退出课表账号", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) { confirmLogout = true }
-                        } label: {
-                            Image(systemName: "ellipsis.circle").font(.title2).frame(width: 44, height: 44)
-                        }
-                        .accessibilityLabel("课表操作")
-                    }
-                }
                 if placement == "课表" { PocketTaskSummary(store: tasks) }
                 if store.authenticated {
                     if let index = store.cache?.index, let term = store.selectedTerm {
@@ -118,7 +105,7 @@ struct SchoolTimetableView: View {
                     }
                     if !store.busy {
                         Button("刷新课表", systemImage: "arrow.clockwise") { store.refresh() }
-                            .buttonStyle(.bordered)
+                            .campusActionStyle()
                     }
                 } else {
                     VStack(alignment: .leading, spacing: 12) {
@@ -126,7 +113,7 @@ struct SchoolTimetableView: View {
                         Text("使用统一身份认证登录，按教学周同步课程。已同步的课表可离线查看。")
                             .font(.subheadline).foregroundStyle(.secondary)
                         Button("登录学校课表") { store.beginLogin() }
-                            .buttonStyle(.borderedProminent).accessibilityIdentifier("timetable.connect")
+                            .campusActionStyle(prominent: true).accessibilityIdentifier("timetable.connect")
                             .disabled(store.busy)
                     }
                     .padding(18).frame(maxWidth: .infinity, alignment: .leading).campusCard()
@@ -138,6 +125,21 @@ struct SchoolTimetableView: View {
             }
             .padding(20).frame(maxWidth: 800)
             .frame(maxWidth: .infinity)
+        }
+        .navigationTitle("课表")
+        .toolbar {
+            if store.authenticated {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button("刷新课表", systemImage: "arrow.clockwise") { store.refresh() }
+                        Button("退出课表账号", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
+                            confirmLogout = true
+                        }
+                    } label: {
+                        Label("课表操作", systemImage: "ellipsis")
+                    }
+                }
+            }
         }
         .sheet(isPresented: Binding(get: { store.loginID != nil }, set: { shown in
             if !shown, let id = store.loginID { store.cancelLogin(id) }

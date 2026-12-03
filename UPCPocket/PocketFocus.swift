@@ -143,14 +143,6 @@ struct PocketFocusView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    Text("专注").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                    Spacer()
-                    Button { showSettings = true } label: {
-                        Image(systemName: "slider.horizontal.3").frame(width: 44, height: 44)
-                    }
-                    .accessibilityLabel("计时设置")
-                }
                 Picker("计时模式", selection: Binding(get: { store.state.phase }, set: store.choose)) {
                     ForEach(FocusPhase.allCases, id: \.self) { phase in Text(phase.title).tag(phase) }
                 }
@@ -175,6 +167,12 @@ struct PocketFocusView: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity)
+        }
+        .navigationTitle("专注")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("计时设置", systemImage: "slider.horizontal.3") { showSettings = true }
+            }
         }
         .sheet(isPresented: $showSettings) { PocketFocusSettings(store: store) }
         .sheet(isPresented: $manual) { FocusManualEntry(store: store) }
@@ -207,36 +205,41 @@ struct PocketFocusView: View {
                 }
                 .frame(width: 186, height: 186)
             }
-            HStack(spacing: 12) {
-                if store.state.interval?.runningSince != nil {
-                    Button { store.pause() } label: { Label("暂停", systemImage: "pause.fill") }
-                        .accessibilityIdentifier("focus.pause")
-                        .buttonStyle(.borderedProminent)
-                } else {
-                    Button { store.start() } label: {
-                        Label(store.state.interval == nil ? "开始\(store.state.phase.title)" : "继续",
-                              systemImage: "play.fill")
-                    }
-                    .accessibilityIdentifier("focus.start")
-                    .buttonStyle(.borderedProminent)
-                }
-                if store.state.interval != nil {
-                    if store.state.phase != .study {
-                        Button("跳过") { store.finish() }.buttonStyle(.bordered)
-                    }
-                    Button("+5 分钟", action: store.extend).buttonStyle(.bordered)
-                    if store.state.phase == .study {
-                        Button("结束", action: store.finish)
-                            .buttonStyle(.bordered)
-                            .accessibilityIdentifier("focus.finish")
-                    }
-                }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) { timerControls }
+                VStack(spacing: 8) { timerControls }
             }
             .controlSize(.large)
         }
         .frame(maxWidth: .infinity)
         .padding(18)
         .campusCard()
+    }
+
+    @ViewBuilder private var timerControls: some View {
+        if store.state.interval?.runningSince != nil {
+            Button { store.pause() } label: { Label("暂停", systemImage: "pause.fill") }
+                .campusActionStyle(prominent: true)
+                .accessibilityIdentifier("focus.pause")
+        } else {
+            Button { store.start() } label: {
+                Label(store.state.interval == nil ? "开始\(store.state.phase.title)" : "继续",
+                      systemImage: "play.fill")
+            }
+            .campusActionStyle(prominent: true)
+            .accessibilityIdentifier("focus.start")
+        }
+        if store.state.interval != nil {
+            if store.state.phase != .study {
+                Button("跳过") { store.finish() }.campusActionStyle()
+            }
+            Button("+5 分钟", action: store.extend).campusActionStyle()
+            if store.state.phase == .study {
+                Button("结束", action: store.finish)
+                    .campusActionStyle()
+                    .accessibilityIdentifier("focus.finish")
+            }
+        }
     }
 
     private var summary: some View {
